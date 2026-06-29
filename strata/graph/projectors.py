@@ -1,0 +1,171 @@
+"""Project canonical config events into graph mutations."""
+
+from __future__ import annotations
+
+from strata.core.events import CanonicalEvent
+from strata.core.graph import GraphEdgeMutation, GraphMutationBatch, GraphNodeMutation
+from strata.core.references import GraphEdgeReference, GraphNodeReference
+
+_RESOURCE_NODE_TYPE = "Resource"
+
+
+class ConfigEventProjector:
+    """Convert config-emitted canonical events into deterministic graph mutations."""
+
+    batch_name = "config-events"
+
+    def project(self, events: list[CanonicalEvent]) -> GraphMutationBatch:
+        node_mutations: dict[str, GraphNodeMutation] = {}
+        edge_mutations: dict[tuple[str, str, str, tuple[str, ...]], GraphEdgeMutation] = {}
+
+        for event in sorted(events, key=_event_sort_key):
+            for node_mutation in _project_nodes(event):
+                node_mutations[node_mutation.node.node_id] = node_mutation
+            for edge_mutation in _project_edges(event):
+                edge_key = (
+                    edge_mutation.edge.edge_type,
+                    edge_mutation.edge.source.node_id,
+                    edge_mutation.edge.target.node_id,
+                    edge_mutation.edge.key_parts,
+                )
+                edge_mutations[edge_key] = edge_mutation
+
+        return GraphMutationBatch(
+            batch_name=self.batch_name,
+            node_mutations=tuple(
+                node_mutations[node_id] for node_id in sorted(node_mutations)
+            ),
+            edge_mutations=tuple(
+                edge_mutations[edge_key] for edge_key in sorted(edge_mutations)
+            ),
+        )
+
+
+def _event_sort_key(event: CanonicalEvent) -> tuple[str, str, tuple[tuple[str, str], ...]]:
+    return (event.event_type, event.subject_id, tuple(sorted(event.attributes.items())))
+
+
+def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
+    if event.event_type == "TeamDiscovered":
+        return [
+            _node_mutation(event.subject_id, "Team", name=event.attributes["name"]),
+        ]
+    if event.event_type == "EngineerDiscovered":
+        return [
+            _node_mutation(event.subject_id, "Engineer", email=event.attributes["email"]),
+        ]
+    if event.event_type == "ServiceDiscovered":
+        return [
+            _node_mutation(event.subject_id, "Service", name=event.attributes["name"]),
+        ]
+    if event.event_type == "CapabilityDiscovered":
+        return [
+            _node_mutation(event.subject_id, "Capability", name=event.attributes["name"]),
+        ]
+    if event.event_type == "RepositoryDiscovered":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "Repository",
+                name=event.attributes["name"],
+                path=event.attributes["path"],
+            ),
+        ]
+    if event.event_type == "ServiceDependsOnResource":
+        return [
+            _node_mutation(
+                event.attributes["dependency_id"],
+                _RESOURCE_NODE_TYPE,
+                dependency_id=event.attributes["dependency_id"],
+            ),
+        ]
+    return []
+
+
+def _project_edges(event: CanonicalEvent) -> list[GraphEdgeMutation]:
+    if event.event_type == "EngineerAssignedToTeam":
+        return [
+            _edge_mutation(
+                "SUPPORTS",
+                event.subject_id,
+                "Engineer",
+                event.attributes["team_id"],
+                "Team",
+            ),
+        ]
+    if event.event_type == "TeamOwnsService":
+        return [
+            _edge_mutation(
+                "OWNS",
+                event.attributes["team_id"],
+                "Team",
+                event.subject_id,
+                "Service",
+            ),
+        ]
+    if event.event_type == "ServiceDependsOnResource":
+        return [
+            _edge_mutation(
+                "DEPENDS_ON",
+                event.subject_id,
+                "Service",
+                event.attributes["dependency_id"],
+                _RESOURCE_NODE_TYPE,
+            ),
+        ]
+    if event.event_type == "ServiceImplementsCapability":
+        return [
+            _edge_mutation(
+                "IMPLEMENTS",
+                event.subject_id,
+                "Service",
+                event.attributes["capability_id"],
+                "Capability",
+            ),
+        ]
+    if event.event_type == "RepositoryMappedToService":
+        return [
+            _edge_mutation(
+                "IMPLEMENTS",
+                event.subject_id,
+                "Repository",
+                event.attributes["service_id"],
+                "Service",
+            ),
+        ]
+    return []
+
+
+def _node_mutation(node_id: str, node_type: str, **properties: str) -> GraphNodeMutation:
+    return GraphNodeMutation(
+        node=GraphNodeReference(
+            node_id=node_id,
+            node_type=node_type,
+            labels=(node_type,),
+        ),
+        properties=dict(sorted(properties.items())),
+    )
+
+
+def _edge_mutation(
+    edge_type: str,
+    source_id: str,
+    source_type: str,
+    target_id: str,
+    target_type: str,
+) -> GraphEdgeMutation:
+    return GraphEdgeMutation(
+        edge=GraphEdgeReference(
+            edge_type=edge_type,
+            source=GraphNodeReference(
+                node_id=source_id,
+                node_type=source_type,
+                labels=(source_type,),
+            ),
+            target=GraphNodeReference(
+                node_id=target_id,
+                node_type=target_type,
+                labels=(target_type,),
+            ),
+        ),
+    )
