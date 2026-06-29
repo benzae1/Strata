@@ -37,7 +37,10 @@ def test_cli_ingest_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     result = runner.invoke(app, ["ingest", "--config", "strata.yml"])
 
     assert result.exit_code == 0
-    assert "Loaded config for system 'demo-commerce'" in result.stdout
+    assert "Project name: demo-commerce" in result.stdout
+    assert "Events emitted:" in result.stdout
+    assert "Nodes upserted:" in result.stdout
+    assert "Edges upserted:" in result.stdout
 
 
 def test_cli_ingest_invalid_config_shows_useful_error(
@@ -74,8 +77,12 @@ def test_cli_findings_show_smoke() -> None:
     assert "Finding: finding:debt:example" in result.stdout
 
 
-def test_cli_graph_stats_smoke() -> None:
-    result = runner.invoke(app, ["graph", "stats"])
+def test_cli_graph_stats_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    runner.invoke(app, ["init"])
+    result = runner.invoke(app, ["graph", "stats", "--config", "strata.yml"])
 
     assert result.exit_code == 0
-    assert "placeholder metrics" in result.stdout
+    assert "Project name: demo-commerce" in result.stdout
+    assert "Nodes:" in result.stdout
+    assert "Edges:" in result.stdout
