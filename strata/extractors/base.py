@@ -35,3 +35,10 @@ class Extractor(Protocol):
     def extract(self, context: ExtractContext) -> list[CanonicalEvent]:
         """Extract canonical events from the provided context."""
 
+
+class WarningCollectingExtractor(Extractor, Protocol):
+    """Optional extension for extractors that accumulate warnings."""
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        """Return non-fatal extraction warnings from the last run."""

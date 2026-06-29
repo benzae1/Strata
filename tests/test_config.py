@@ -19,6 +19,7 @@ def test_valid_config_parses_successfully(tmp_path: Path) -> None:
     assert loaded.repositories[0].path == (tmp_path / "billing-service").resolve()
     assert loaded.incidents[0].path == (tmp_path / "incidents.json").resolve()
     assert loaded.agents.debt.thresholds.high_risk == 0.75
+    assert loaded.extractors.git.churn_window_days == 90
 
 
 def test_invalid_config_produces_clear_validation_error(tmp_path: Path) -> None:

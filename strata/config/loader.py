@@ -16,6 +16,8 @@ from strata.config.models import (
     DebtAgentConfig,
     DebtThresholdsConfig,
     DebtWeightsConfig,
+    ExtractorsConfig,
+    GitExtractorConfig,
     IncidentSourceConfig,
     RepositoryConfig,
     ServiceConfig,
@@ -86,6 +88,12 @@ DEFAULT_CONFIG_YAML = dedent(
           ownership_risk: 0.20
           test_gap: 0.15
           incident: 0.15
+
+    extractors:
+      git:
+        enabled: true
+        churn_window_days: 90
+        strict_paths: false
     """
 ).strip() + "\n"
 
@@ -113,6 +121,7 @@ def load_config(config_path: Path) -> StrataConfig:
         "capabilities",
         "incidents",
         "agents",
+        "extractors",
     }
     _reject_unknown_keys(raw_data, expected_root_keys, context="root")
 
@@ -132,6 +141,7 @@ def load_config(config_path: Path) -> StrataConfig:
         config_dir=resolved_path.parent,
     )
     agents = _parse_agents(_require_mapping(raw_data, "agents", context="root"))
+    extractors = _parse_extractors(raw_data.get("extractors", {}))
 
     _validate_unique_ids(repositories, lambda item: item.name, "repositories[].name")
     _validate_unique_ids(services, lambda item: item.service_id, "services[].id")
@@ -171,6 +181,7 @@ def load_config(config_path: Path) -> StrataConfig:
         capabilities=capabilities,
         incidents=incidents,
         agents=agents,
+        extractors=extractors,
         config_path=resolved_path,
     )
 
@@ -323,6 +334,32 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
     )
 
 
+def _parse_extractors(raw: Any) -> ExtractorsConfig:
+    if not isinstance(raw, Mapping):
+        raise ConfigError("extractors must be a mapping if provided.")
+    _reject_unknown_keys(raw, {"git"}, context="extractors")
+    git_mapping = raw.get("git", {})
+    if not isinstance(git_mapping, Mapping):
+        raise ConfigError("extractors.git must be a mapping if provided.")
+    _reject_unknown_keys(
+        git_mapping,
+        {"enabled", "churn_window_days", "strict_paths"},
+        context="extractors.git",
+    )
+    return ExtractorsConfig(
+        git=GitExtractorConfig(
+            enabled=_optional_bool(git_mapping, "enabled", default=True),
+            churn_window_days=_optional_int(
+                git_mapping,
+                "churn_window_days",
+                default=90,
+                context="extractors.git",
+            ),
+            strict_paths=_optional_bool(git_mapping, "strict_paths", default=False),
+        )
+    )
+
+
 def _validate_unique_ids(
     items: Iterable[T],
     key_getter: Callable[[T], str],
@@ -407,3 +444,21 @@ def _optional_float(raw: Mapping[str, Any], key: str, *, default: float) -> floa
     if not isinstance(value, int | float) or isinstance(value, bool):
         raise ConfigError(f"agents.debt.weights.{key} must be a number.")
     return float(value)
+
+
+def _optional_bool(raw: Mapping[str, Any], key: str, *, default: bool) -> bool:
+    if key not in raw:
+        return default
+    value = raw[key]
+    if not isinstance(value, bool):
+        raise ConfigError(f"extractors.git.{key} must be a boolean.")
+    return value
+
+
+def _optional_int(raw: Mapping[str, Any], key: str, *, default: int, context: str) -> int:
+    if key not in raw:
+        return default
+    value = raw[key]
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ConfigError(f"{context}.{key} must be an integer.")
+    return value

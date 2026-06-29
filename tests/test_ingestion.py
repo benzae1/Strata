@@ -62,7 +62,10 @@ def test_ingestion_collects_events_from_multiple_extractors(tmp_path: Path) -> N
 
 
 def test_ingestion_summary_counts_are_correct(tmp_path: Path) -> None:
-    service = IngestionService(graph_store=InMemoryGraphStore())
+    service = IngestionService(
+        extractors=(ConfigExtractor(),),
+        graph_store=InMemoryGraphStore(),
+    )
 
     summary = service.ingest(_write_config(tmp_path))
 
