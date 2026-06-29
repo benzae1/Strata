@@ -10,7 +10,13 @@ from typing import Protocol
 from strata.config import load_config
 from strata.core.events import CanonicalEvent
 from strata.core.graph import GraphMutationBatch
-from strata.extractors import ConfigExtractor, ExtractContext, Extractor, GitRepositoryExtractor
+from strata.extractors import (
+    CodeStructureExtractor,
+    ConfigExtractor,
+    ExtractContext,
+    Extractor,
+    GitRepositoryExtractor,
+)
 from strata.graph.memory import InMemoryGraphStore
 from strata.graph.models import GraphStats
 from strata.graph.projectors import ConfigEventProjector
@@ -48,7 +54,7 @@ class IngestionService:
         graph_store: GraphStore | None = None,
     ) -> None:
         self._extractors: tuple[Extractor, ...] = tuple(
-            extractors or (ConfigExtractor(), GitRepositoryExtractor())
+            extractors or (ConfigExtractor(), GitRepositoryExtractor(), CodeStructureExtractor())
         )
         self._projector = projector or ConfigEventProjector()
         self._graph_store = graph_store or InMemoryGraphStore()

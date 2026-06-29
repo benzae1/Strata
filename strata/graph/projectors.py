@@ -71,6 +71,57 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
                 path=event.attributes["path"],
             ),
         ]
+    if event.event_type == "FileDiscovered":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "File",
+                repository_id=event.attributes["repository_id"],
+                path=event.attributes["path"],
+            ),
+        ]
+    if event.event_type == "FileMetricsMeasured":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "File",
+                repository_id=event.attributes["repository_id"],
+                line_count=event.attributes["line_count"],
+                size_bytes=event.attributes["size_bytes"],
+            ),
+        ]
+    if event.event_type == "ModuleDiscovered":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "Module",
+                repository_id=event.attributes["repository_id"],
+                file_id=event.attributes["file_id"],
+                module_path=event.attributes["module_path"],
+            ),
+        ]
+    if event.event_type == "FunctionDiscovered":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "Function",
+                repository_id=event.attributes["repository_id"],
+                file_id=event.attributes["file_id"],
+                module_id=event.attributes["module_id"],
+                qualified_name=event.attributes["qualified_name"],
+            ),
+        ]
+    if event.event_type == "ClassDiscovered":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "Class",
+                repository_id=event.attributes["repository_id"],
+                file_id=event.attributes["file_id"],
+                module_id=event.attributes["module_id"],
+                qualified_name=event.attributes["qualified_name"],
+            ),
+        ]
     if event.event_type == "CommitDiscovered":
         return [
             _node_mutation(
@@ -160,6 +211,56 @@ def _project_edges(event: CanonicalEvent) -> list[GraphEdgeMutation]:
                 "Repository",
                 event.attributes["service_id"],
                 "Service",
+            ),
+        ]
+    if event.event_type == "FileDiscovered":
+        return [
+            _edge_mutation(
+                "CONTAINS",
+                event.attributes["repository_id"],
+                "Repository",
+                event.subject_id,
+                "File",
+            ),
+        ]
+    if event.event_type == "ModuleDiscovered":
+        return [
+            _edge_mutation(
+                "CONTAINS",
+                event.attributes["file_id"],
+                "File",
+                event.subject_id,
+                "Module",
+            ),
+        ]
+    if event.event_type == "ImportDiscovered":
+        return [
+            _edge_mutation(
+                "IMPORTS",
+                event.subject_id,
+                "Module",
+                f"module-ref:{event.attributes['imported_module']}",
+                "ModuleReference",
+            ),
+        ]
+    if event.event_type == "FunctionDiscovered":
+        return [
+            _edge_mutation(
+                "CONTAINS",
+                event.attributes["module_id"],
+                "Module",
+                event.subject_id,
+                "Function",
+            ),
+        ]
+    if event.event_type == "ClassDiscovered":
+        return [
+            _edge_mutation(
+                "CONTAINS",
+                event.attributes["module_id"],
+                "Module",
+                event.subject_id,
+                "Class",
             ),
         ]
     if event.event_type == "CommitDiscovered":
