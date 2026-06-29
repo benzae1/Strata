@@ -7,8 +7,9 @@ from typing import Annotated
 
 import typer
 
-from strata.config import DEFAULT_CONFIG_YAML, ConfigError, load_config
+from strata.config import DEFAULT_CONFIG_YAML, ConfigError
 from strata.core.findings import FindingReference
+from strata.graph import IngestionService
 
 app = typer.Typer(
     name="strata",
@@ -54,14 +55,20 @@ def ingest_command(
     """Run ingestion from configured data sources."""
 
     try:
-        loaded_config = load_config(config)
+        summary = IngestionService().ingest(config)
     except ConfigError as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
-
-    _render_placeholder(
-        "strata ingest is scaffolded. "
-        f"Loaded config for system '{loaded_config.system.name}' from {loaded_config.config_path}"
-    )
+    lines = [
+        f"Config path: {summary.config_path}",
+        f"Project name: {summary.project_name}",
+        f"Events emitted: {summary.events_emitted}",
+        f"Nodes upserted: {summary.nodes_upserted}",
+        f"Edges upserted: {summary.edges_upserted}",
+        f"Warnings: {len(summary.warnings)}",
+    ]
+    for warning in summary.warnings:
+        lines.append(f"- {warning}")
+    typer.echo("\n".join(lines))
 
 
 @app.command("run-agent")
@@ -100,10 +107,39 @@ def findings_show_command(
 
 
 @graph_app.command("stats")
-def graph_stats_command() -> None:
+def graph_stats_command(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            help="Path to the Strata configuration file.",
+        ),
+    ] = Path("strata.yml"),
+) -> None:
     """Show graph statistics."""
 
-    _render_placeholder("strata graph stats is scaffolded and returns placeholder metrics.")
+    try:
+        summary = IngestionService().ingest(config)
+    except ConfigError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--config") from exc
+    stats = summary.graph_stats
+    lines = [
+        f"Config path: {summary.config_path}",
+        f"Project name: {summary.project_name}",
+        f"Nodes: {stats.node_count}",
+        f"Edges: {stats.edge_count}",
+    ]
+    if stats.node_counts_by_type:
+        node_types = ", ".join(
+            f"{node_type}={count}" for node_type, count in stats.node_counts_by_type.items()
+        )
+        lines.append(f"Node types: {node_types}")
+    if stats.edge_counts_by_type:
+        edge_types = ", ".join(
+            f"{edge_type}={count}" for edge_type, count in stats.edge_counts_by_type.items()
+        )
+        lines.append(f"Edge types: {edge_types}")
+    typer.echo("\n".join(lines))
 
 
 def main() -> None:
