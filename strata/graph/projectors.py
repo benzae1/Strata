@@ -71,6 +71,35 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
                 path=event.attributes["path"],
             ),
         ]
+    if event.event_type == "CommitDiscovered":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "Commit",
+                repository_id=event.attributes["repository_id"],
+                sha=event.attributes["sha"],
+                authored_at=event.attributes["authored_at"],
+            ),
+        ]
+    if event.event_type == "FileTouchedByCommit":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "File",
+                repository_id=event.attributes["repository_id"],
+                path=event.attributes["path"],
+            ),
+        ]
+    if event.event_type == "FileChurnMeasured":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "File",
+                repository_id=event.attributes["repository_id"],
+                churn_commit_count=event.attributes["commit_count"],
+                churn_window_days=event.attributes["window_days"],
+            ),
+        ]
     if event.event_type == "ServiceDependsOnResource":
         return [
             _node_mutation(
@@ -131,6 +160,43 @@ def _project_edges(event: CanonicalEvent) -> list[GraphEdgeMutation]:
                 "Repository",
                 event.attributes["service_id"],
                 "Service",
+            ),
+        ]
+    if event.event_type == "CommitDiscovered":
+        return [
+            _edge_mutation(
+                "CONTAINS",
+                event.attributes["repository_id"],
+                "Repository",
+                event.subject_id,
+                "Commit",
+            ),
+        ]
+    if event.event_type == "CommitAuthoredByEngineer":
+        return [
+            _edge_mutation(
+                "AUTHORED",
+                event.attributes["engineer_id"],
+                "Engineer",
+                event.subject_id,
+                "Commit",
+            ),
+        ]
+    if event.event_type == "FileTouchedByCommit":
+        return [
+            _edge_mutation(
+                "TOUCHED",
+                event.attributes["commit_id"],
+                "Commit",
+                event.subject_id,
+                "File",
+            ),
+            _edge_mutation(
+                "CONTAINS",
+                event.attributes["repository_id"],
+                "Repository",
+                event.subject_id,
+                "File",
             ),
         ]
     return []

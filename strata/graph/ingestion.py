@@ -10,7 +10,7 @@ from typing import Protocol
 from strata.config import load_config
 from strata.core.events import CanonicalEvent
 from strata.core.graph import GraphMutationBatch
-from strata.extractors import ConfigExtractor, ExtractContext, Extractor
+from strata.extractors import ConfigExtractor, ExtractContext, Extractor, GitRepositoryExtractor
 from strata.graph.memory import InMemoryGraphStore
 from strata.graph.models import GraphStats
 from strata.graph.projectors import ConfigEventProjector
@@ -47,7 +47,9 @@ class IngestionService:
         projector: EventProjectorProtocol | None = None,
         graph_store: GraphStore | None = None,
     ) -> None:
-        self._extractors: tuple[Extractor, ...] = tuple(extractors or (ConfigExtractor(),))
+        self._extractors: tuple[Extractor, ...] = tuple(
+            extractors or (ConfigExtractor(), GitRepositoryExtractor())
+        )
         self._projector = projector or ConfigEventProjector()
         self._graph_store = graph_store or InMemoryGraphStore()
 
@@ -63,9 +65,11 @@ class IngestionService:
         config = load_config(config_path)
         context = ExtractContext(config=config)
         events: list[CanonicalEvent] = []
+        warnings: list[str] = []
 
         for extractor in self._extractors:
             events.extend(extractor.extract(context))
+            warnings.extend(getattr(extractor, "warnings", ()))
 
         projected = self._projector.project(events)
         self._graph_store.apply_mutations(projected)
@@ -77,6 +81,6 @@ class IngestionService:
             events_emitted=len(events),
             nodes_upserted=len(projected.node_mutations),
             edges_upserted=len(projected.edge_mutations),
-            warnings=(),
+            warnings=tuple(warnings),
             graph_stats=graph_stats,
         )

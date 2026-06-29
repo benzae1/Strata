@@ -225,6 +225,26 @@ class AgentsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class GitExtractorConfig:
+    """Configuration for the local Git repository extractor."""
+
+    enabled: bool = True
+    churn_window_days: int = 90
+    strict_paths: bool = False
+
+    def __post_init__(self) -> None:
+        if self.churn_window_days <= 0:
+            raise ValueError("extractors.git.churn_window_days must be greater than zero.")
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractorsConfig:
+    """Extractor-specific configuration."""
+
+    git: GitExtractorConfig = field(default_factory=GitExtractorConfig)
+
+
+@dataclass(frozen=True, slots=True)
 class StrataConfig:
     """Fully validated Strata configuration."""
 
@@ -236,6 +256,7 @@ class StrataConfig:
     incidents: tuple[IncidentSourceConfig, ...]
     agents: AgentsConfig
     config_path: Path
+    extractors: ExtractorsConfig = field(default_factory=ExtractorsConfig)
 
     @property
     def config_dir(self) -> Path:
