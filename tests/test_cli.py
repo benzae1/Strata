@@ -1,8 +1,14 @@
 """CLI smoke tests for scaffolded commands."""
 
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
 from typer.testing import CliRunner
 
 from strata.cli.main import app
+from strata.config import load_config
 
 runner = CliRunner()
 
@@ -14,18 +20,37 @@ def test_cli_help_smoke() -> None:
     assert "Developer tooling for software-system graph ingestion and analysis." in result.stdout
 
 
-def test_cli_init_smoke() -> None:
+def test_cli_init_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
     result = runner.invoke(app, ["init"])
 
     assert result.exit_code == 0
-    assert "strata init is scaffolded" in result.stdout
+    assert "Created strata.yml" in result.stdout
+    assert Path("strata.yml").is_file()
+    loaded = load_config(Path("strata.yml"))
+    assert loaded.system.name == "demo-commerce"
 
 
-def test_cli_ingest_smoke() -> None:
+def test_cli_ingest_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    runner.invoke(app, ["init"])
     result = runner.invoke(app, ["ingest", "--config", "strata.yml"])
 
     assert result.exit_code == 0
-    assert "Config: strata.yml" in result.stdout
+    assert "Loaded config for system 'demo-commerce'" in result.stdout
+
+
+def test_cli_ingest_invalid_config_shows_useful_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("strata.yml").write_text("system: []\n", encoding="utf-8")
+
+    result = runner.invoke(app, ["ingest", "--config", "strata.yml"])
+
+    assert result.exit_code != 0
+    assert "system must be a mapping" in result.output
 
 
 def test_cli_run_agent_smoke() -> None:
