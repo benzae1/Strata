@@ -7,6 +7,7 @@ from typing import Annotated
 
 import typer
 
+from strata.config import DEFAULT_CONFIG_YAML, ConfigError, load_config
 from strata.core.findings import FindingReference
 
 app = typer.Typer(
@@ -31,7 +32,13 @@ def _render_placeholder(message: str) -> None:
 def init_command() -> None:
     """Initialize a Strata project."""
 
-    _render_placeholder("strata init is scaffolded and not implemented yet.")
+    config_path = Path("strata.yml")
+    if config_path.exists():
+        raise typer.BadParameter(
+            f"{config_path} already exists. Move it aside or remove it before running init again."
+        )
+    config_path.write_text(DEFAULT_CONFIG_YAML, encoding="utf-8")
+    _render_placeholder(f"Created {config_path} with an example Strata configuration.")
 
 
 @app.command("ingest")
@@ -46,7 +53,15 @@ def ingest_command(
 ) -> None:
     """Run ingestion from configured data sources."""
 
-    _render_placeholder(f"strata ingest is scaffolded. Config: {config}")
+    try:
+        loaded_config = load_config(config)
+    except ConfigError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--config") from exc
+
+    _render_placeholder(
+        "strata ingest is scaffolded. "
+        f"Loaded config for system '{loaded_config.system.name}' from {loaded_config.config_path}"
+    )
 
 
 @app.command("run-agent")

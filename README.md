@@ -2,7 +2,7 @@
 
 Strata is a developer tool for building a multi-layer graph of a software system and running agent-based analysis over that graph.
 
-This repository currently contains Step 01 of the MVP: project scaffolding with a CLI, API app, and test/tooling setup.
+This repository currently contains the early MVP foundation, including project scaffolding, core contracts, and strict `strata.yml` config loading.
 
 ## Requirements
 
@@ -26,6 +26,18 @@ Run a stub command:
 
 ```bash
 strata graph stats
+```
+
+Create an example config:
+
+```bash
+strata init
+```
+
+Validate and load config through the CLI:
+
+```bash
+strata ingest --config strata.yml
 ```
 
 Run the test suite:
