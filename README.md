@@ -40,6 +40,10 @@ Validate and load config through the CLI:
 strata ingest --config strata.yml
 ```
 
+Incident sources declared in `strata.yml` can be JSON or CSV files. Supported incident fields are
+`incident_id`, `title`, `severity`, `timestamp`, `status`, `linked_services`,
+`linked_repositories`, `linked_files`, `tags`, and `summary`.
+
 Run the test suite:
 
 ```bash
