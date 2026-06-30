@@ -44,6 +44,13 @@ Incident sources declared in `strata.yml` can be JSON or CSV files. Supported in
 `incident_id`, `title`, `severity`, `timestamp`, `status`, `linked_services`,
 `linked_repositories`, `linked_files`, `tags`, and `summary`.
 
+Persisted findings can be inspected through:
+
+```bash
+strata findings list --store-path .strata/findings.json
+strata findings show <finding-id> --store-path .strata/findings.json
+```
+
 Run the test suite:
 
 ```bash
