@@ -245,6 +245,22 @@ class ExtractorsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class GraphStoreConfig:
+    """Configuration for the graph storage adapter."""
+
+    adapter: str = "memory"
+    path: Path | None = None
+
+    def __post_init__(self) -> None:
+        valid_adapters = {"memory", "sqlite"}
+        if self.adapter not in valid_adapters:
+            joined = ", ".join(sorted(valid_adapters))
+            raise ValueError(
+                f"graph_store.adapter must be one of {joined}, got '{self.adapter}'."
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class StrataConfig:
     """Fully validated Strata configuration."""
 
@@ -257,6 +273,7 @@ class StrataConfig:
     agents: AgentsConfig
     config_path: Path
     extractors: ExtractorsConfig = field(default_factory=ExtractorsConfig)
+    graph_store: GraphStoreConfig = field(default_factory=GraphStoreConfig)
 
     @property
     def config_dir(self) -> Path:

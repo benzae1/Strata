@@ -18,6 +18,7 @@ from strata.config.models import (
     DebtWeightsConfig,
     ExtractorsConfig,
     GitExtractorConfig,
+    GraphStoreConfig,
     IncidentSourceConfig,
     RepositoryConfig,
     ServiceConfig,
@@ -122,6 +123,7 @@ def load_config(config_path: Path) -> StrataConfig:
         "incidents",
         "agents",
         "extractors",
+        "graph_store",
     }
     _reject_unknown_keys(raw_data, expected_root_keys, context="root")
 
@@ -142,6 +144,10 @@ def load_config(config_path: Path) -> StrataConfig:
     )
     agents = _parse_agents(_require_mapping(raw_data, "agents", context="root"))
     extractors = _parse_extractors(raw_data.get("extractors", {}))
+    graph_store = _parse_graph_store(
+        raw_data.get("graph_store", {}),
+        config_dir=resolved_path.parent,
+    )
 
     _validate_unique_ids(repositories, lambda item: item.name, "repositories[].name")
     _validate_unique_ids(services, lambda item: item.service_id, "services[].id")
@@ -182,6 +188,7 @@ def load_config(config_path: Path) -> StrataConfig:
         incidents=incidents,
         agents=agents,
         extractors=extractors,
+        graph_store=graph_store,
         config_path=resolved_path,
     )
 
@@ -332,6 +339,25 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
             ),
         )
     )
+
+
+def _parse_graph_store(raw: Any, *, config_dir: Path) -> GraphStoreConfig:
+    if not isinstance(raw, Mapping):
+        raise ConfigError("graph_store must be a mapping if provided.")
+    _reject_unknown_keys(raw, {"adapter", "path"}, context="graph_store")
+    adapter = raw.get("adapter", "memory")
+    if not isinstance(adapter, str):
+        raise ConfigError("graph_store.adapter must be a string.")
+    raw_path = raw.get("path")
+    resolved: Path | None = None
+    if raw_path is not None:
+        if not isinstance(raw_path, str):
+            raise ConfigError("graph_store.path must be a string.")
+        resolved = _resolve_relative_path(raw_path, config_dir=config_dir)
+    try:
+        return GraphStoreConfig(adapter=adapter, path=resolved)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _parse_extractors(raw: Any) -> ExtractorsConfig:

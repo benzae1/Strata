@@ -18,6 +18,7 @@ from strata.extractors import (
     GitRepositoryExtractor,
     IncidentMetadataExtractor,
 )
+from strata.graph.factory import build_graph_store
 from strata.graph.memory import InMemoryGraphStore
 from strata.graph.models import GraphStats
 from strata.graph.projectors import ConfigEventProjector
@@ -64,7 +65,8 @@ class IngestionService:
             )
         )
         self._projector = projector or ConfigEventProjector()
-        self._graph_store = graph_store or InMemoryGraphStore()
+        self._explicit_graph_store: GraphStore | None = graph_store
+        self._graph_store: GraphStore = graph_store or InMemoryGraphStore()
 
     @property
     def graph_store(self) -> GraphStore:
@@ -76,6 +78,13 @@ class IngestionService:
         """Run the configured ingestion pipeline and return a summary."""
 
         config = load_config(config_path)
+
+        if self._explicit_graph_store is None:
+            self._graph_store = build_graph_store(
+                config.graph_store,
+                config_dir=config.config_dir,
+            )
+
         context = ExtractContext(config=config)
         events: list[CanonicalEvent] = []
         warnings: list[str] = []
