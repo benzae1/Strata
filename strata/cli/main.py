@@ -7,9 +7,10 @@ from typing import Annotated
 
 import typer
 
-from strata.config import DEFAULT_CONFIG_YAML, ConfigError
+from strata.agents import OwnershipWeightedDebtAgent
+from strata.config import DEFAULT_CONFIG_YAML, ConfigError, load_config
 from strata.core.findings import FindingReference
-from strata.graph import IngestionService, LocalFindingStore
+from strata.graph import FindingProjector, IngestionService, LocalFindingStore
 
 app = typer.Typer(
     name="strata",
@@ -82,12 +83,44 @@ def run_agent_command(
             help="Path to the Strata configuration file.",
         ),
     ] = Path("strata.yml"),
+    store_path: Annotated[
+        Path,
+        typer.Option(
+            "--store-path",
+            help="Path to the local findings store.",
+        ),
+    ] = DEFAULT_FINDINGS_STORE_PATH,
 ) -> None:
     """Run a named analysis agent."""
 
-    _render_placeholder(
-        f"strata run-agent is scaffolded. Agent: {agent_name}. Config: {config}"
+    if agent_name != OwnershipWeightedDebtAgent.name:
+        raise typer.BadParameter(f"Unsupported agent: {agent_name}", param_hint="agent-name")
+
+    try:
+        loaded_config = load_config(config)
+        ingestion = IngestionService()
+        summary = ingestion.ingest(config)
+    except ConfigError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--config") from exc
+
+    findings = OwnershipWeightedDebtAgent().run(
+        graph_store=ingestion.graph_store,
+        config=loaded_config,
     )
+    ingestion.graph_store.apply_mutations(FindingProjector().project(list(findings)))
+    LocalFindingStore(store_path).save_findings(findings)
+
+    lines = [
+        f"Agent: {agent_name}",
+        f"Config: {summary.config_path}",
+        f"Findings emitted: {len(findings)}",
+        f"Findings store: {store_path}",
+    ]
+    for finding in findings[:5]:
+        lines.append(
+            f"- {finding.severity.value} | {finding.finding_id} | {finding.title}"
+        )
+    typer.echo("\n".join(lines))
 
 
 @findings_app.command("list")

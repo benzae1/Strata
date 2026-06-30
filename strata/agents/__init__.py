@@ -1,5 +1,6 @@
 """Analysis agents and scoring helpers for Strata."""
 
+from strata.agents.debt import OwnershipWeightedDebtAgent
 from strata.agents.debt_signals import (
     ChurnSignalInput,
     ComplexitySignalInput,
@@ -25,6 +26,7 @@ __all__ = [
     "DebtSignalSet",
     "IncidentSignalInput",
     "OwnershipSignalInput",
+    "OwnershipWeightedDebtAgent",
     "SignalScore",
     "SystemImportanceSignalInput",
     "TestGapSignalInput",

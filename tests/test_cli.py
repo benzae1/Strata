@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,20 @@ from strata.core.references import GraphNodeReference
 from strata.graph import LocalFindingStore
 
 runner = CliRunner()
+
+
+def _git_available() -> bool:
+    return shutil.which("git") is not None
+
+
+def _run_git(repo_path: Path, *args: str, env: dict[str, str] | None = None) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo_path), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
 
 
 def test_cli_help_smoke() -> None:
@@ -59,11 +75,110 @@ def test_cli_ingest_invalid_config_shows_useful_error(
     assert "system must be a mapping" in result.output
 
 
-def test_cli_run_agent_smoke() -> None:
-    result = runner.invoke(app, ["run-agent", "debt", "--config", "strata.yml"])
+@pytest.mark.skipif(not _git_available(), reason="git CLI is required for debt agent CLI test")
+def test_cli_run_agent_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    repo_path = _create_agent_fixture_repo(tmp_path)
+    incident_path = tmp_path / "incidents.json"
+    incident_path.write_text(
+        """
+[
+  {
+    "incident_id": "INC-901",
+    "title": "Billing rules incident",
+    "severity": "high",
+    "timestamp": "2026-06-28T10:00:00Z",
+    "status": "resolved",
+    "linked_services": ["billing"],
+    "linked_repositories": ["billing-service"],
+    "linked_files": ["billing-service:billing/payment_rules.py"],
+    "tags": ["payments"],
+    "summary": "Retries failed in payment rules."
+  },
+  {
+    "incident_id": "INC-902",
+    "title": "Billing rules incident 2",
+    "severity": "high",
+    "timestamp": "2026-06-29T10:00:00Z",
+    "status": "resolved",
+    "linked_services": ["billing"],
+    "linked_repositories": ["billing-service"],
+    "linked_files": ["billing-service:billing/payment_rules.py"],
+    "tags": ["payments"],
+    "summary": "Queue retries regressed."
+  }
+]
+""".strip(),
+        encoding="utf-8",
+    )
+    config_path = tmp_path / "strata.yml"
+    config_path.write_text(
+        f"""
+system:
+  name: demo-commerce
+
+repositories:
+  - name: billing-service
+    path: {repo_path.as_posix()}
+    service: billing
+
+services:
+  - id: billing
+    name: Billing Service
+    owns:
+      team: payments
+
+teams:
+  - id: payments
+    name: Payments Team
+    members:
+      - alice@example.com
+      - bob@example.com
+
+capabilities:
+  - id: payments
+    name: Payments
+    implemented_by:
+      - billing
+
+incidents:
+  - path: {incident_path.as_posix()}
+
+agents:
+  debt:
+    enabled: true
+    thresholds:
+      high_risk: 0.45
+      medium_risk: 0.2
+
+extractors:
+  git:
+    enabled: true
+    churn_window_days: 30
+    strict_paths: false
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(
+        app,
+        [
+            "run-agent",
+            "debt",
+            "--config",
+            str(config_path),
+            "--store-path",
+            "findings.json",
+        ],
+    )
 
     assert result.exit_code == 0
     assert "Agent: debt" in result.stdout
+    assert "Findings emitted:" in result.stdout
+    assert "payment_rules.py" in result.stdout
+    stored_findings = LocalFindingStore(Path("findings.json")).list_findings()
+    assert stored_findings
 
 
 def test_cli_findings_list_smoke() -> None:
@@ -138,3 +253,75 @@ def _sample_finding() -> Finding:
             ),
         ),
     )
+
+
+def _create_agent_fixture_repo(tmp_path: Path) -> Path:
+    repo_path = tmp_path / "billing-service"
+    billing_dir = repo_path / "billing"
+    billing_dir.mkdir(parents=True)
+    _run_git(repo_path, "init")
+    _run_git(repo_path, "config", "user.name", "Local Tester")
+    _run_git(repo_path, "config", "user.email", "local@example.com")
+
+    payment_rules = billing_dir / "payment_rules.py"
+    payment_rules.write_text(
+        "\n".join(
+            [
+                "def load_rules():",
+                "    return [1, 2, 3]",
+                "",
+                "def apply_rules(amount, retries, gateway, ledger, flags):",
+                "    total = amount",
+                "    if retries > 3:",
+                "        total += 1",
+                "    if gateway == 'fallback':",
+                "        total += 2",
+                "    if ledger == 'stale':",
+                "        total += 3",
+                "    if flags.get('vip'):",
+                "        total += 4",
+                "    return total",
+                "",
+                "def retry_failed(events):",
+                "    failures = []",
+                "    for event in events:",
+                "        if event.get('retryable'):",
+                "            failures.append(event)",
+                "    return failures",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _run_git(repo_path, "add", ".")
+    _run_git(
+        repo_path,
+        "commit",
+        "-m",
+        "initial payment rules",
+        env={
+            "GIT_AUTHOR_NAME": "Alice Example",
+            "GIT_AUTHOR_EMAIL": "alice@example.com",
+            "GIT_COMMITTER_NAME": "Alice Example",
+            "GIT_COMMITTER_EMAIL": "alice@example.com",
+        },
+    )
+
+    payment_rules.write_text(
+        payment_rules.read_text(encoding="utf-8") + "\n# tweak\n",
+        encoding="utf-8",
+    )
+    _run_git(repo_path, "add", ".")
+    _run_git(
+        repo_path,
+        "commit",
+        "-m",
+        "adjust retries",
+        env={
+            "GIT_AUTHOR_NAME": "Bob Example",
+            "GIT_AUTHOR_EMAIL": "bob@example.com",
+            "GIT_COMMITTER_NAME": "Bob Example",
+            "GIT_COMMITTER_EMAIL": "bob@example.com",
+        },
+    )
+    return repo_path

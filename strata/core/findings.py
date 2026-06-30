@@ -175,6 +175,7 @@ class Finding:
         summary: str,
         evidence: tuple[EvidenceItem, ...],
         recommendations: tuple[Recommendation, ...],
+        created_at: datetime | None = None,
     ) -> Finding:
         """Create a finding with a deterministic ID derived from its stable inputs."""
 
@@ -208,6 +209,7 @@ class Finding:
             summary=summary,
             evidence=evidence,
             recommendations=recommendations,
+            created_at=created_at or datetime.now(UTC),
         )
 
     def to_dict(self) -> dict[str, Any]:
