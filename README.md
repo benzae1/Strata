@@ -85,3 +85,6 @@ Import or serve the FastAPI app locally:
 python -c "from strata.api.app import app; print(app.title)"
 uvicorn strata.api.app:app --reload
 ```
+
+The API exposes health, graph stats, findings, node lookup, ingestion, and debt-agent
+execution endpoints, including `POST /ingest` and `POST /agents/debt/run`.
