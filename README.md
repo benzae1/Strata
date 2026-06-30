@@ -55,6 +55,12 @@ The ownership-weighted debt scoring layer is implemented as pure helpers in
 `strata.agents`, with independently tested calculators for complexity, churn,
 ownership risk, test gap, incident correlation, and system importance.
 
+The first MVP agent can be run with:
+
+```bash
+strata run-agent debt --config strata.yml --store-path .strata/findings.json
+```
+
 Run the test suite:
 
 ```bash
