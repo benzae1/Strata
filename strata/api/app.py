@@ -7,6 +7,8 @@ from typing import cast
 
 from fastapi import Depends, FastAPI, HTTPException, status
 
+from strata.ui.routes import create_ui_router
+
 from strata.api.models import (
     FindingResponse,
     GraphNodeResponse,
@@ -42,6 +44,8 @@ def create_app(*, service: ApiService | None = None) -> FastAPI:
 
     def get_api_service() -> ApiService:
         return cast(ApiService, app.state.api_service)
+
+    app.include_router(create_ui_router(get_api_service))
 
     @app.get("/health", tags=["system"], response_model=HealthResponse)
     def healthcheck(

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Graph — Strata{% endblock %}
+{% block content %}
+<h1>Graph</h1>
+
+<div style="display:flex;gap:16px;margin-bottom:24px;">
+  <div class="card card-body" style="flex:1;text-align:center;">
+    <div style="font-size:32px;font-weight:700;color:#e2e8f0;">{{ stats.node_count }}</div>
+    <div class="muted" style="font-size:12px;margin-top:4px;text-transform:uppercase;letter-spacing:.06em;">Nodes</div>
+  </div>
+  <div class="card card-body" style="flex:1;text-align:center;">
+    <div style="font-size:32px;font-weight:700;color:#e2e8f0;">{{ stats.edge_count }}</div>
+    <div class="muted" style="font-size:12px;margin-top:4px;text-transform:uppercase;letter-spacing:.06em;">Edges</div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div>
+    <h2>Nodes by Type</h2>
+    <div class="card">
+      {% if stats.node_counts_by_type %}
+        {% for node_type, count in stats.node_counts_by_type.items() | sort(attribute='1', reverse=true) %}
+        <div class="stat-row">
+          <span>{{ node_type }}</span>
+          <span class="stat-num">{{ count }}</span>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty-state" style="padding:24px;">No nodes</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div>
+    <h2>Edges by Type</h2>
+    <div class="card">
+      {% if stats.edge_counts_by_type %}
+        {% for edge_type, count in stats.edge_counts_by_type.items() | sort(attribute='1', reverse=true) %}
+        <div class="stat-row">
+          <span class="mono" style="font-size:13px;">{{ edge_type }}</span>
+          <span class="stat-num">{{ count }}</span>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty-state" style="padding:24px;">No edges</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

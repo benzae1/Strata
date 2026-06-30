@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}{{ finding.title }} — Strata{% endblock %}
+{% block content %}
+<div class="finding-header">
+  <div style="margin-bottom:10px;">
+    <a href="/ui/" class="dim" style="font-size:13px;">← Findings</a>
+  </div>
+  <h1>{{ finding.title }}</h1>
+  <div class="finding-meta">
+    <span class="meta-item"><span class="badge badge-{{ finding.severity }}">{{ finding.severity }}</span></span>
+    <span class="meta-item">Confidence: <strong>{{ "%.0f" | format(finding.confidence * 100) }}%</strong></span>
+    <span class="meta-item">Agent: <strong>{{ finding.agent_name }}</strong></span>
+    <span class="meta-item mono dim">{{ finding.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+  </div>
+</div>
+
+<h2>Summary</h2>
+<div class="card card-body">
+  <p class="summary-text">{{ finding.summary }}</p>
+</div>
+
+<h2>Evidence Chain</h2>
+<div class="card">
+  <div class="evidence-list">
+    {% for item in finding.evidence %}
+    <div class="evidence-item">
+      <div class="evidence-type">{{ item.evidence_type }}</div>
+      <div>
+        <div class="evidence-label">{{ item.label }}</div>
+        <div class="evidence-value">{{ item.value }}</div>
+        {% if item.source_node_id %}
+        <div class="evidence-source">{{ item.source_node_id }}</div>
+        {% elif item.source_data %}
+        <div class="evidence-source">{{ item.source_data }}</div>
+        {% endif %}
+        {% if item.explanation %}
+        <div class="evidence-explanation">{{ item.explanation }}</div>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<h2>Affected Nodes <span class="dim">({{ finding.affected_nodes | length }})</span></h2>
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>Node ID</th>
+        <th>Type</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for node in finding.affected_nodes %}
+      <tr>
+        <td class="mono">{{ node.node_id }}</td>
+        <td class="muted">{{ node.node_type }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if finding.recommendations %}
+<h2>Recommendations</h2>
+<div class="card">
+  {% for rec in finding.recommendations %}
+  <div class="rec-item">
+    <div class="rec-priority">{{ rec.priority }} priority</div>
+    <div class="rec-summary">{{ rec.summary }}</div>
+    <div class="rec-action">{{ rec.action }}</div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div style="margin-top:16px;">
+  <span class="mono dim" style="font-size:11px;">ID: {{ finding.finding_id }}</span>
+</div>
+{% endblock %}

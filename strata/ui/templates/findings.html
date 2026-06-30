@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Findings — Strata{% endblock %}
+{% block content %}
+<h1>Findings <span class="muted" style="font-weight:400;font-size:16px;">({{ findings | length }})</span></h1>
+
+{% if findings %}
+<div class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>Severity</th>
+        <th>Title</th>
+        <th>Confidence</th>
+        <th>Nodes</th>
+        <th>Agent</th>
+        <th>Created</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in findings %}
+      <tr>
+        <td><span class="badge badge-{{ f.severity }}">{{ f.severity }}</span></td>
+        <td><a href="/ui/findings/{{ f.finding_id }}">{{ f.title }}</a></td>
+        <td>{{ "%.0f" | format(f.confidence * 100) }}%</td>
+        <td class="muted">{{ f.affected_nodes | length }}</td>
+        <td class="muted">{{ f.agent_name }}</td>
+        <td class="mono dim">{{ f.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="empty-state">No findings. Run the debt agent to generate findings.</div>
+{% endif %}
+{% endblock %}

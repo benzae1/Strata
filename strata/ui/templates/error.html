@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Error — Strata{% endblock %}
+{% block content %}
+<div style="margin-top:48px;max-width:520px;">
+  <div class="error-box">
+    <div style="font-weight:600;margin-bottom:6px;">Not found</div>
+    <div style="font-size:13px;">{{ message }}</div>
+  </div>
+  <div style="margin-top:16px;">
+    <a href="/ui/">← Back to findings</a>
+  </div>
+</div>
+{% endblock %}
