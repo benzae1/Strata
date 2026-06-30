@@ -53,7 +53,9 @@ def test_agent_context_requires_repository_id() -> None:
 
 
 def test_finding_requires_evidence_and_affected_nodes() -> None:
-    recommendation = Recommendation(summary="Do work", action="Refactor module", priority="high")
+    recommendations = (
+        Recommendation(summary="Do work", action="Refactor module", priority="high"),
+    )
 
     with pytest.raises(ValueError, match="affected_nodes must not be empty"):
         Finding(
@@ -72,7 +74,16 @@ def test_finding_requires_evidence_and_affected_nodes() -> None:
                     source_node_id="file:billing:rules.py",
                 ),
             ),
-            recommendation=recommendation,
+            recommendations=recommendations,
+        )
+
+
+def test_evidence_requires_a_source_reference() -> None:
+    with pytest.raises(ValueError, match="source_node_id or source_data"):
+        EvidenceItem(
+            evidence_type="ownership",
+            label="Contributors",
+            value="8 contributors",
         )
 
 
@@ -100,7 +111,7 @@ def test_finding_create_is_stable_for_equivalent_inputs() -> None:
         affected_nodes=(node,),
         summary="The file has high churn and unclear ownership.",
         evidence=evidence,
-        recommendation=recommendation,
+        recommendations=(recommendation,),
     )
     right = Finding.create(
         agent_name=" debt ",
@@ -110,7 +121,7 @@ def test_finding_create_is_stable_for_equivalent_inputs() -> None:
         affected_nodes=(node,),
         summary="The file has high churn and unclear ownership.",
         evidence=evidence,
-        recommendation=recommendation,
+        recommendations=(recommendation,),
     )
 
     assert left.finding_id == right.finding_id
@@ -141,11 +152,12 @@ def test_finding_create_populates_expected_fields() -> None:
         affected_nodes=(node,),
         summary="The module has high churn and low test confidence.",
         evidence=evidence,
-        recommendation=recommendation,
+        recommendations=(recommendation,),
     )
 
     assert finding.finding_id.startswith("finding:debt:")
     assert finding.created_at <= datetime.now(UTC)
+    assert len(finding.recommendations) == 1
 
 
 def test_core_imports_do_not_load_api_cli_or_graph_adapters() -> None:

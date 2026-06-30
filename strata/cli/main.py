@@ -9,7 +9,7 @@ import typer
 
 from strata.config import DEFAULT_CONFIG_YAML, ConfigError
 from strata.core.findings import FindingReference
-from strata.graph import IngestionService
+from strata.graph import IngestionService, LocalFindingStore
 
 app = typer.Typer(
     name="strata",
@@ -18,6 +18,7 @@ app = typer.Typer(
 )
 findings_app = typer.Typer(help="Inspect generated findings.")
 graph_app = typer.Typer(help="Inspect graph data and metadata.")
+DEFAULT_FINDINGS_STORE_PATH = Path(".strata") / "findings.json"
 
 app.add_typer(findings_app, name="findings")
 app.add_typer(graph_app, name="graph")
@@ -90,20 +91,74 @@ def run_agent_command(
 
 
 @findings_app.command("list")
-def findings_list_command() -> None:
+def findings_list_command(
+    store_path: Annotated[
+        Path,
+        typer.Option(
+            "--store-path",
+            help="Path to the local findings store.",
+        ),
+    ] = DEFAULT_FINDINGS_STORE_PATH,
+) -> None:
     """List findings."""
 
-    _render_placeholder("strata findings list is scaffolded and returns no findings yet.")
+    findings = LocalFindingStore(store_path).list_findings()
+    if not findings:
+        typer.echo(f"No findings found in {store_path}.")
+        return
+
+    lines = [
+        f"{finding.finding_id} | {finding.severity.value} | "
+        f"{finding.agent_name} | {finding.title}"
+        for finding in findings
+    ]
+    typer.echo("\n".join(lines))
 
 
 @findings_app.command("show")
 def findings_show_command(
-    finding_id: Annotated[str, typer.Argument(help="Finding identifier.")]
+    finding_id: Annotated[str, typer.Argument(help="Finding identifier.")],
+    store_path: Annotated[
+        Path,
+        typer.Option(
+            "--store-path",
+            help="Path to the local findings store.",
+        ),
+    ] = DEFAULT_FINDINGS_STORE_PATH,
 ) -> None:
     """Show a single finding."""
 
     finding = FindingReference(finding_id=finding_id)
-    _render_placeholder(f"strata findings show is scaffolded. Finding: {finding.finding_id}")
+    stored_finding = LocalFindingStore(store_path).get_finding(finding.finding_id)
+    if stored_finding is None:
+        raise typer.BadParameter(
+            f"Finding not found: {finding.finding_id}",
+            param_hint="finding-id",
+        )
+
+    lines = [
+        f"Finding ID: {stored_finding.finding_id}",
+        f"Agent: {stored_finding.agent_name}",
+        f"Title: {stored_finding.title}",
+        f"Severity: {stored_finding.severity.value}",
+        f"Confidence: {stored_finding.confidence:.2f}",
+        f"Summary: {stored_finding.summary}",
+        "Affected nodes: "
+        + ", ".join(node.node_id for node in stored_finding.affected_nodes),
+        "Evidence:",
+    ]
+    for item in stored_finding.evidence:
+        evidence_source = item.source_node_id or item.source_data or "unknown"
+        evidence_line = f"- {item.label}: {item.value} [{evidence_source}]"
+        if item.explanation is not None:
+            evidence_line = f"{evidence_line} ({item.explanation})"
+        lines.append(evidence_line)
+    lines.append("Recommendations:")
+    for recommendation in stored_finding.recommendations:
+        lines.append(
+            f"- {recommendation.priority}: {recommendation.summary} | {recommendation.action}"
+        )
+    typer.echo("\n".join(lines))
 
 
 @graph_app.command("stats")

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from strata.core.events import CanonicalEvent
+from strata.core.findings import Finding
 from strata.core.graph import GraphEdgeMutation, GraphMutationBatch, GraphNodeMutation
+from strata.core.ids import stable_hash
 from strata.core.references import GraphEdgeReference, GraphNodeReference
 
 _RESOURCE_NODE_TYPE = "Resource"
@@ -29,6 +31,114 @@ class ConfigEventProjector:
                     edge_mutation.edge.key_parts,
                 )
                 edge_mutations[edge_key] = edge_mutation
+
+        return GraphMutationBatch(
+            batch_name=self.batch_name,
+            node_mutations=tuple(
+                node_mutations[node_id] for node_id in sorted(node_mutations)
+            ),
+            edge_mutations=tuple(
+                edge_mutations[edge_key] for edge_key in sorted(edge_mutations)
+            ),
+        )
+
+
+class FindingProjector:
+    """Project structured findings into graph mutations."""
+
+    batch_name = "findings"
+
+    def project(self, findings: list[Finding]) -> GraphMutationBatch:
+        node_mutations: dict[str, GraphNodeMutation] = {}
+        edge_mutations: dict[tuple[str, str, str, tuple[str, ...]], GraphEdgeMutation] = {}
+
+        for finding in sorted(findings, key=lambda item: item.finding_id):
+            finding_mutation = _node_mutation(
+                finding.finding_id,
+                "Finding",
+                agent_name=finding.agent_name,
+                confidence=str(finding.confidence),
+                created_at=finding.created_at.isoformat(),
+                severity=finding.severity.value,
+                summary=finding.summary,
+                title=finding.title,
+            )
+            node_mutations[finding.finding_id] = finding_mutation
+
+            for affected_node in finding.affected_nodes:
+                edge_mutation = _edge_mutation(
+                    "AFFECTS",
+                    finding.finding_id,
+                    "Finding",
+                    affected_node.node_id,
+                    affected_node.node_type,
+                )
+                edge_key = (
+                    edge_mutation.edge.edge_type,
+                    edge_mutation.edge.source.node_id,
+                    edge_mutation.edge.target.node_id,
+                    edge_mutation.edge.key_parts,
+                )
+                edge_mutations[edge_key] = edge_mutation
+
+            for evidence in finding.evidence:
+                evidence_id = _finding_evidence_id(
+                    finding.finding_id,
+                    evidence.label,
+                    evidence.value,
+                )
+                node_mutations[evidence_id] = _node_mutation(
+                    evidence_id,
+                    "Evidence",
+                    evidence_type=evidence.evidence_type,
+                    explanation=evidence.explanation or "",
+                    label=evidence.label,
+                    source_data=evidence.source_data or "",
+                    source_node_id=evidence.source_node_id or "",
+                    value=evidence.value,
+                )
+                evidence_edge = _edge_mutation(
+                    "SUPPORTED_BY",
+                    finding.finding_id,
+                    "Finding",
+                    evidence_id,
+                    "Evidence",
+                )
+                evidence_edge_key = (
+                    evidence_edge.edge.edge_type,
+                    evidence_edge.edge.source.node_id,
+                    evidence_edge.edge.target.node_id,
+                    evidence_edge.edge.key_parts,
+                )
+                edge_mutations[evidence_edge_key] = evidence_edge
+
+            for recommendation in finding.recommendations:
+                recommendation_id = _finding_recommendation_id(
+                    finding.finding_id,
+                    recommendation.summary,
+                    recommendation.action,
+                )
+                node_mutations[recommendation_id] = _node_mutation(
+                    recommendation_id,
+                    "Recommendation",
+                    action=recommendation.action,
+                    priority=recommendation.priority,
+                    summary=recommendation.summary,
+                )
+                recommendation_edge = _edge_mutation(
+                    "RECOMMENDS",
+                    finding.finding_id,
+                    "Finding",
+                    recommendation_id,
+                    "Recommendation",
+                )
+                recommendation_edge_key = (
+                    recommendation_edge.edge.edge_type,
+                    recommendation_edge.edge.source.node_id,
+                    recommendation_edge.edge.target.node_id,
+                    recommendation_edge.edge.key_parts,
+                )
+                edge_mutations[recommendation_edge_key] = recommendation_edge
 
         return GraphMutationBatch(
             batch_name=self.batch_name,
@@ -380,3 +490,11 @@ def _edge_mutation(
             ),
         ),
     )
+
+
+def _finding_evidence_id(finding_id: str, label: str, value: str) -> str:
+    return f"evidence:{stable_hash((finding_id, label, value))}"
+
+
+def _finding_recommendation_id(finding_id: str, summary: str, action: str) -> str:
+    return f"recommendation:{stable_hash((finding_id, summary, action))}"

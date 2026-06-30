@@ -9,6 +9,9 @@ from typer.testing import CliRunner
 
 from strata.cli.main import app
 from strata.config import load_config
+from strata.core.findings import EvidenceItem, Finding, Recommendation, Severity
+from strata.core.references import GraphNodeReference
+from strata.graph import LocalFindingStore
 
 runner = CliRunner()
 
@@ -64,17 +67,39 @@ def test_cli_run_agent_smoke() -> None:
 
 
 def test_cli_findings_list_smoke() -> None:
-    result = runner.invoke(app, ["findings", "list"])
+    with runner.isolated_filesystem():
+        store_path = Path("findings.json")
+        LocalFindingStore(store_path).save_findings((_sample_finding(),))
+        result = runner.invoke(
+            app,
+            ["findings", "list", "--store-path", str(store_path)],
+        )
 
-    assert result.exit_code == 0
-    assert "returns no findings yet" in result.stdout
+        assert result.exit_code == 0
+        assert "finding:debt:" in result.stdout
+        assert "Billing file has debt" in result.stdout
 
 
 def test_cli_findings_show_smoke() -> None:
-    result = runner.invoke(app, ["findings", "show", "finding:debt:example"])
+    with runner.isolated_filesystem():
+        finding = _sample_finding()
+        store_path = Path("findings.json")
+        LocalFindingStore(store_path).save_findings((finding,))
+        result = runner.invoke(
+            app,
+            [
+                "findings",
+                "show",
+                finding.finding_id,
+                "--store-path",
+                str(store_path),
+            ],
+        )
 
-    assert result.exit_code == 0
-    assert "Finding: finding:debt:example" in result.stdout
+        assert result.exit_code == 0
+        assert f"Finding ID: {finding.finding_id}" in result.stdout
+        assert "Evidence:" in result.stdout
+        assert "Recommendations:" in result.stdout
 
 
 def test_cli_graph_stats_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -86,3 +111,30 @@ def test_cli_graph_stats_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert "Project name: demo-commerce" in result.stdout
     assert "Nodes:" in result.stdout
     assert "Edges:" in result.stdout
+
+
+def _sample_finding() -> Finding:
+    file_node = GraphNodeReference(node_id="file:billing-service:src/app.py", node_type="File")
+    return Finding.create(
+        agent_name="debt",
+        title="Billing file has debt",
+        severity=Severity.HIGH,
+        confidence=0.82,
+        affected_nodes=(file_node,),
+        summary="The billing file is risky due to churn and incidents.",
+        evidence=(
+            EvidenceItem(
+                evidence_type="churn",
+                label="Recent churn",
+                value="12 commits in 30 days",
+                source_node_id=file_node.node_id,
+            ),
+        ),
+        recommendations=(
+            Recommendation(
+                summary="Reduce file scope",
+                action="Split worker orchestration from request handling.",
+                priority="high",
+            ),
+        ),
+    )
