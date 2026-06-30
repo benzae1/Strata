@@ -16,6 +16,7 @@ from strata.extractors import (
     ExtractContext,
     Extractor,
     GitRepositoryExtractor,
+    IncidentMetadataExtractor,
 )
 from strata.graph.memory import InMemoryGraphStore
 from strata.graph.models import GraphStats
@@ -54,7 +55,13 @@ class IngestionService:
         graph_store: GraphStore | None = None,
     ) -> None:
         self._extractors: tuple[Extractor, ...] = tuple(
-            extractors or (ConfigExtractor(), GitRepositoryExtractor(), CodeStructureExtractor())
+            extractors
+            or (
+                ConfigExtractor(),
+                GitRepositoryExtractor(),
+                CodeStructureExtractor(),
+                IncidentMetadataExtractor(),
+            )
         )
         self._projector = projector or ConfigEventProjector()
         self._graph_store = graph_store or InMemoryGraphStore()

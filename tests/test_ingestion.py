@@ -6,7 +6,7 @@ from pathlib import Path
 
 from strata.config import DEFAULT_CONFIG_YAML
 from strata.core.events import CanonicalEvent
-from strata.extractors import ConfigExtractor, ExtractContext
+from strata.extractors import ConfigExtractor, ExtractContext, IncidentMetadataExtractor
 from strata.graph import IngestionService, InMemoryGraphStore
 
 
@@ -72,3 +72,43 @@ def test_ingestion_summary_counts_are_correct(tmp_path: Path) -> None:
     assert summary.nodes_upserted == summary.graph_stats.node_count
     assert summary.edges_upserted == summary.graph_stats.edge_count
     assert summary.warnings == ()
+
+
+def test_ingestion_populates_incident_runtime_data(tmp_path: Path) -> None:
+    incident_path = tmp_path / "incidents.json"
+    incident_path.write_text(
+        """
+[
+  {
+    "incident_id": "INC-501",
+    "title": "Billing degradation",
+    "severity": "high",
+    "timestamp": "2026-06-29T09:00:00Z",
+    "status": "resolved",
+    "linked_services": ["billing"],
+    "linked_repositories": ["billing-service"],
+    "linked_files": ["billing-service:src/app.py"],
+    "tags": ["payments"],
+    "summary": "Workers recovered after a queue drain."
+  }
+]
+""".strip(),
+        encoding="utf-8",
+    )
+    config_path = tmp_path / "strata.yml"
+    config_path.write_text(DEFAULT_CONFIG_YAML, encoding="utf-8")
+    service = IngestionService(
+        extractors=(ConfigExtractor(), IncidentMetadataExtractor()),
+        graph_store=InMemoryGraphStore(),
+    )
+
+    summary = service.ingest(config_path)
+
+    assert summary.events_emitted >= 1
+    assert service.graph_store.get_node("incident:inc-501") is not None
+    assert any(
+        edge.edge_type == "RELATED_TO_INCIDENT"
+        and edge.source_id == "incident:inc-501"
+        and edge.target_id == "service:billing"
+        for edge in service.graph_store.list_edges(edge_type="RELATED_TO_INCIDENT")
+    )

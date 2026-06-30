@@ -132,6 +132,20 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
                 authored_at=event.attributes["authored_at"],
             ),
         ]
+    if event.event_type == "IncidentDiscovered":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "Incident",
+                incident_id=event.attributes["incident_id"],
+                severity=event.attributes["severity"],
+                status=event.attributes["status"],
+                summary=event.attributes["summary"],
+                tags=event.attributes["tags"],
+                timestamp=event.attributes["timestamp"],
+                title=event.attributes["title"],
+            ),
+        ]
     if event.event_type == "FileTouchedByCommit":
         return [
             _node_mutation(
@@ -297,6 +311,36 @@ def _project_edges(event: CanonicalEvent) -> list[GraphEdgeMutation]:
                 event.attributes["repository_id"],
                 "Repository",
                 event.subject_id,
+                "File",
+            ),
+        ]
+    if event.event_type == "IncidentRelatedToService":
+        return [
+            _edge_mutation(
+                "RELATED_TO_INCIDENT",
+                event.subject_id,
+                "Incident",
+                event.attributes["service_id"],
+                "Service",
+            ),
+        ]
+    if event.event_type == "IncidentRelatedToRepository":
+        return [
+            _edge_mutation(
+                "RELATED_TO_INCIDENT",
+                event.subject_id,
+                "Incident",
+                event.attributes["repository_id"],
+                "Repository",
+            ),
+        ]
+    if event.event_type == "IncidentRelatedToFile":
+        return [
+            _edge_mutation(
+                "RELATED_TO_INCIDENT",
+                event.subject_id,
+                "Incident",
+                event.attributes["file_id"],
                 "File",
             ),
         ]
