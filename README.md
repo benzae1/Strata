@@ -1,8 +1,20 @@
 # Strata
 
-Strata is a developer tool for building a multi-layer graph of a software system and running agent-based analysis over that graph.
+Strata builds a multi-layer graph of a software system and runs agent-based analysis over it.
 
-This repository currently contains the early MVP foundation, including project scaffolding, core contracts, and strict `strata.yml` config loading.
+The MVP includes one production-grade agent: an **Ownership-Weighted Technical Debt** scorer that
+combines code complexity, Git churn, ownership diffusion, test gaps, and incident history into
+explainable, ranked findings.
+
+## Documentation
+
+| Doc | Contents |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Pipeline, module boundaries, key invariants |
+| [docs/graph-schema.md](docs/graph-schema.md) | Node types, edge types, ID conventions, graph adapters |
+| [docs/config.md](docs/config.md) | Full `strata.yml` reference |
+| [docs/extractors.md](docs/extractors.md) | Extractor protocol, canonical events, how to add a new extractor |
+| [docs/agents.md](docs/agents.md) | Agent interface, debt scoring, how to add a new agent |
 
 ## Requirements
 
@@ -10,81 +22,89 @@ This repository currently contains the early MVP foundation, including project s
 
 ## Local Development
 
-Install the project in editable mode with development tooling:
-
 ```bash
 python -m pip install -e ".[dev]"
 ```
 
-Run the CLI help:
+## Usage
 
-```bash
-strata --help
-```
-
-Run a stub command:
-
-```bash
-strata graph stats
-```
-
-Create an example config:
+### Create an example config
 
 ```bash
 strata init
 ```
 
-Validate and load config through the CLI:
+### Run ingestion
 
 ```bash
 strata ingest --config strata.yml
 ```
 
-Incident sources declared in `strata.yml` can be JSON or CSV files. Supported incident fields are
-`incident_id`, `title`, `severity`, `timestamp`, `status`, `linked_services`,
-`linked_repositories`, `linked_files`, `tags`, and `summary`.
+### Run the debt agent
 
-Persisted findings can be inspected through:
+```bash
+strata run-agent debt --config strata.yml --store-path .strata/findings.json
+```
+
+### Inspect findings
 
 ```bash
 strata findings list --store-path .strata/findings.json
 strata findings show <finding-id> --store-path .strata/findings.json
 ```
 
-The ownership-weighted debt scoring layer is implemented as pure helpers in
-`strata.agents`, with independently tested calculators for complexity, churn,
-ownership risk, test gap, incident correlation, and system importance.
-
-The first MVP agent can be run with:
+### Inspect graph stats
 
 ```bash
-strata run-agent debt --config strata.yml --store-path .strata/findings.json
+strata graph stats
 ```
 
-Run the test suite:
+### Serve the API
+
+```bash
+uvicorn strata.api.app:app --reload
+```
+
+The API exposes `/health`, `/graph/stats`, `/findings`, `/findings/{id}`,
+`/nodes/{id}`, `/ingest`, and `/agents/debt/run`.
+
+### Open the UI
+
+With the API running, visit `http://localhost:8000/ui/` to browse findings,
+evidence chains, and graph stats.
+
+## Incident files
+
+Incident sources declared in `strata.yml` can be JSON or CSV files.
+Supported fields: `incident_id`, `title`, `severity`, `timestamp`, `status`,
+`linked_services`, `linked_repositories`, `linked_files`, `tags`, `summary`.
+
+## Persistent graph
+
+By default Strata uses an in-memory graph that resets on each run. To persist:
+
+```yaml
+graph_store:
+  adapter: sqlite
+  path: ./strata.db
+```
+
+Or set `STRATA_GRAPH_ADAPTER=sqlite` and `STRATA_GRAPH_PATH=./strata.db`.
+
+## Tests
 
 ```bash
 pytest
 ```
 
-Run linting:
+## Linting
 
 ```bash
 ruff check .
 ```
 
-Run type checking:
+## Type checking
 
 ```bash
 mypy strata
 ```
-
-Import or serve the FastAPI app locally:
-
-```bash
-python -c "from strata.api.app import app; print(app.title)"
-uvicorn strata.api.app:app --reload
-```
-
-The API exposes health, graph stats, findings, node lookup, ingestion, and debt-agent
-execution endpoints, including `POST /ingest` and `POST /agents/debt/run`.
