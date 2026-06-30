@@ -51,6 +51,10 @@ strata findings list --store-path .strata/findings.json
 strata findings show <finding-id> --store-path .strata/findings.json
 ```
 
+The ownership-weighted debt scoring layer is implemented as pure helpers in
+`strata.agents`, with independently tested calculators for complexity, churn,
+ownership risk, test gap, incident correlation, and system importance.
+
 Run the test suite:
 
 ```bash
