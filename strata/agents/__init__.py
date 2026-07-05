@@ -19,11 +19,19 @@ from strata.agents.debt_signals import (
     calculate_test_gap_score,
     calculate_weighted_debt_score,
 )
+from strata.agents.hybrid import (
+    HybridAgent,
+    cap_confidence,
+    enforce_grounding,
+    llm_finding_id,
+    provenance_evidence,
+)
 
 __all__ = [
     "ChurnSignalInput",
     "ComplexitySignalInput",
     "DebtSignalSet",
+    "HybridAgent",
     "IncidentSignalInput",
     "OwnershipSignalInput",
     "OwnershipWeightedDebtAgent",
@@ -38,4 +46,8 @@ __all__ = [
     "calculate_system_importance_score",
     "calculate_test_gap_score",
     "calculate_weighted_debt_score",
+    "cap_confidence",
+    "enforce_grounding",
+    "llm_finding_id",
+    "provenance_evidence",
 ]
