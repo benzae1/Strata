@@ -27,6 +27,16 @@ dev = [
   "ruff>=0.6,<1.0",
   "types-PyYAML>=6.0,<7.0",
 ]
+llm-anthropic = [
+  "anthropic>=0.116,<1.0",
+]
+llm-openai = [
+  "openai>=1.99,<2.0",
+]
+llm = [
+  "anthropic>=0.116,<1.0",
+  "openai>=1.99,<2.0",
+]
 
 [project.scripts]
 strata = "strata.cli.main:main"
