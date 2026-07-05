@@ -136,6 +136,50 @@ def test_openai_adapter_maps_sdk_response_without_network(
     assert response.structured_payload is None
 
 
+def test_local_adapter_maps_chat_completions_response_without_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = _build_fake_chat_factory("local model reply")
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    response = LocalOpenAIClient(base_url="http://localhost:11434/v1").complete(
+        _sample_request()
+    )
+
+    assert response.text == "local model reply"
+    assert response.model_id == "chat-model"
+    assert response.token_usage.input_tokens == 8
+    assert response.token_usage.output_tokens == 4
+    assert response.token_usage.total_tokens == 12
+    assert response.structured_payload is None
+
+
+def test_local_adapter_maps_structured_chat_response_without_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = _build_fake_chat_factory('{"summary": "local structured"}')
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    request = LLMRequest(
+        system_prompt="You are strict JSON.",
+        user_content="Return a summary.",
+        model_id="gemma3:27b",
+        max_tokens=128,
+        prompt_version="v1",
+        json_schema={
+            "type": "object",
+            "properties": {"summary": {"type": "string"}},
+            "required": ["summary"],
+        },
+    )
+    response = LocalOpenAIClient(base_url="http://localhost:11434/v1").complete(request)
+
+    assert response.structured_payload == {"summary": "local structured"}
+    assert response.text == '{"summary": "local structured"}'
+
+
 def test_anthropic_adapter_maps_structured_sdk_response_without_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -197,6 +241,33 @@ def _build_fake_openai_factory(output_text: str) -> type[object]:
                 output_text=output_text,
                 model="sdk-model",
                 usage=SimpleNamespace(input_tokens=10, output_tokens=5, total_tokens=15),
+            )
+
+    return _FakeOpenAI
+
+
+def _build_fake_chat_factory(content: str) -> type[object]:
+    """Fake OpenAI client returning a Chat Completions-shaped response."""
+
+    class _FakeOpenAI:
+        def __init__(self, *, api_key: str, base_url: str | None = None) -> None:
+            self.api_key = api_key
+            self.base_url = base_url
+            self.chat = SimpleNamespace(
+                completions=SimpleNamespace(create=self._create)
+            )
+
+        def _create(self, **_: object) -> object:
+            return SimpleNamespace(
+                model="chat-model",
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content=content),
+                    )
+                ],
+                usage=SimpleNamespace(
+                    prompt_tokens=8, completion_tokens=4, total_tokens=12
+                ),
             )
 
     return _FakeOpenAI
