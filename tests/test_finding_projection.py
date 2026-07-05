@@ -81,3 +81,107 @@ def test_local_finding_store_round_trips_structured_findings(tmp_path: Path) -> 
     loaded = store.get_finding(frozen_finding.finding_id)
 
     assert loaded == frozen_finding
+    assert store.list_agent_runs() == ()
+
+
+def test_local_finding_store_merges_one_agent_without_overwriting_others(
+    tmp_path: Path,
+) -> None:
+    store = LocalFindingStore(tmp_path / "findings.json")
+    debt_finding = _sample_finding()
+    security_finding = Finding.create(
+        agent_name="security",
+        title="Security review candidate",
+        severity=Severity.LOW,
+        confidence=0.4,
+        affected_nodes=debt_finding.affected_nodes,
+        summary="A security candidate exists for manual review.",
+        evidence=(
+            EvidenceItem(
+                evidence_type="verification-status",
+                label="Verification status",
+                value="unverified",
+                source_node_id=debt_finding.affected_nodes[0].node_id,
+            ),
+        ),
+        recommendations=(
+            Recommendation(
+                summary="Inspect the risky path",
+                action="Review the surrounding permission checks.",
+                priority="medium",
+            ),
+        ),
+    )
+    updated_debt_finding = Finding(
+        finding_id=debt_finding.finding_id,
+        agent_name=debt_finding.agent_name,
+        title=debt_finding.title,
+        severity=debt_finding.severity,
+        confidence=debt_finding.confidence,
+        affected_nodes=debt_finding.affected_nodes,
+        summary="The debt finding was refreshed.",
+        evidence=debt_finding.evidence,
+        recommendations=debt_finding.recommendations,
+        created_at=debt_finding.created_at,
+    )
+
+    store.save_findings((debt_finding, security_finding))
+    store.save_agent_findings("debt", (updated_debt_finding,))
+
+    loaded = store.list_findings()
+
+    assert {finding.agent_name for finding in loaded} == {"debt", "security"}
+    assert store.get_finding(debt_finding.finding_id) == updated_debt_finding
+    assert store.get_finding(security_finding.finding_id) == security_finding
+
+
+def test_local_finding_store_clears_one_agent_when_new_result_set_is_empty(
+    tmp_path: Path,
+) -> None:
+    store = LocalFindingStore(tmp_path / "findings.json")
+    debt_finding = _sample_finding()
+    security_finding = Finding.create(
+        agent_name="security",
+        title="Security review candidate",
+        severity=Severity.LOW,
+        confidence=0.4,
+        affected_nodes=debt_finding.affected_nodes,
+        summary="A security candidate exists for manual review.",
+        evidence=(
+            EvidenceItem(
+                evidence_type="verification-status",
+                label="Verification status",
+                value="unverified",
+                source_node_id=debt_finding.affected_nodes[0].node_id,
+            ),
+        ),
+        recommendations=(
+            Recommendation(
+                summary="Inspect the risky path",
+                action="Review the surrounding permission checks.",
+                priority="medium",
+            ),
+        ),
+    )
+
+    store.save_findings((debt_finding, security_finding))
+    store.save_agent_findings("security", ())
+
+    loaded = store.list_findings()
+
+    assert loaded == (debt_finding,)
+    agent_runs = {record.agent_name: record.findings_count for record in store.list_agent_runs()}
+    assert agent_runs == {"security": 0}
+
+
+def test_local_finding_store_records_agent_run_counts(tmp_path: Path) -> None:
+    store = LocalFindingStore(tmp_path / "findings.json")
+    debt_finding = _sample_finding()
+
+    store.save_agent_findings("debt", (debt_finding,))
+
+    agent_runs = store.list_agent_runs()
+
+    assert len(agent_runs) == 1
+    assert agent_runs[0].agent_name == "debt"
+    assert agent_runs[0].findings_count == 1

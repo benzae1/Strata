@@ -1,7 +1,7 @@
 """Graph schema, storage, and projection packages."""
 
 from strata.graph.factory import build_graph_store
-from strata.graph.findings import LocalFindingStore
+from strata.graph.findings import AgentRunRecord, LocalFindingStore
 from strata.graph.ingestion import IngestionService, IngestionSummary
 from strata.graph.memory import InMemoryGraphStore
 from strata.graph.models import GraphEdge, GraphNode, GraphStats
@@ -12,6 +12,7 @@ from strata.graph.store import GraphStore
 __all__ = [
     "ConfigEventProjector",
     "FindingProjector",
+    "AgentRunRecord",
     "GraphEdge",
     "GraphNode",
     "GraphStats",

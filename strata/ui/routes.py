@@ -51,6 +51,10 @@ def create_ui_router(get_service: Callable[[], ApiService]) -> APIRouter:
             "findings.html",
             {
                 "findings": findings,
+                "agent_runs": sorted(
+                    api_service.list_agent_runs(),
+                    key=lambda record: record.agent_name,
+                ),
                 "active": "findings",
                 "finding_provenance": finding_provenance,
                 "finding_verification_status": finding_verification_status,

@@ -3,6 +3,38 @@
 {% block content %}
 <h1>Findings <span class="muted" style="font-weight:400;font-size:16px;">({{ findings | length }})</span></h1>
 
+{% if agent_runs %}
+<div class="card" style="margin-bottom:16px;">
+  <h2 style="margin-top:0;">Agent Runs</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Agent</th>
+        <th>Latest result</th>
+        <th>Updated</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for record in agent_runs %}
+      <tr>
+        <td class="muted">{{ record.agent_name }}</td>
+        <td>
+          {% if record.findings_count == 0 %}
+          <span class="badge badge-low">0 findings</span>
+          {% elif record.findings_count == 1 %}
+          <span class="badge badge-medium">1 finding</span>
+          {% else %}
+          <span class="badge badge-high">{{ record.findings_count }} findings</span>
+          {% endif %}
+        </td>
+        <td class="mono dim">{{ record.updated_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
 {% if findings %}
 <div class="card">
   <table>

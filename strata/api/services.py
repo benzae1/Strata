@@ -9,6 +9,7 @@ from strata.agents.runtime import run_named_agent
 from strata.config import load_config
 from strata.core.findings import Finding
 from strata.graph import (
+    AgentRunRecord,
     FindingProjector,
     IngestionService,
     IngestionSummary,
@@ -47,6 +48,11 @@ class ApiService:
         """Return all persisted findings."""
 
         return self.findings_store.list_findings()
+
+    def list_agent_runs(self) -> tuple[AgentRunRecord, ...]:
+        """Return the latest per-agent run summaries from the findings store."""
+
+        return self.findings_store.list_agent_runs()
 
     def get_finding(self, finding_id: str) -> Finding:
         """Return a single finding or raise when missing."""
@@ -130,7 +136,7 @@ class ApiService:
         )
         self.graph_store.apply_mutations(FindingProjector().project(list(findings)))
         self.findings_store = LocalFindingStore(findings_store_path)
-        self.findings_store.save_findings(findings)
+        self.findings_store.save_agent_findings(agent_name, findings)
         return findings
 
 

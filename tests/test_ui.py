@@ -13,6 +13,7 @@ from strata.api.services import ApiService, MissingFindingError
 from strata.core.findings import EvidenceItem, Finding, Recommendation, Severity
 from strata.core.references import GraphNodeReference
 from strata.graph.models import GraphStats
+from strata.graph import AgentRunRecord
 
 
 # ---------------------------------------------------------------------------
@@ -92,10 +93,12 @@ def _make_finding(
 def _mock_service(
     *,
     findings: tuple[Finding, ...] = (),
+    agent_runs: tuple[AgentRunRecord, ...] = (),
     stats: GraphStats | None = None,
 ) -> MagicMock:
     mock = MagicMock(spec=ApiService)
     mock.list_findings.return_value = findings
+    mock.list_agent_runs.return_value = agent_runs
     mock.graph_stats.return_value = stats or GraphStats(
         node_count=12,
         edge_count=8,
@@ -160,6 +163,28 @@ def test_findings_list_empty_state() -> None:
 
     assert resp.status_code == 200
     assert "No findings" in resp.text
+
+
+def test_findings_list_shows_zero_finding_agent_run() -> None:
+    client = _client(
+        _mock_service(
+            findings=(),
+            agent_runs=(
+                AgentRunRecord(
+                    agent_name="security",
+                    findings_count=0,
+                    updated_at=datetime(2026, 1, 15, 11, 0, tzinfo=UTC),
+                ),
+            ),
+        )
+    )
+
+    resp = client.get("/ui/")
+
+    assert resp.status_code == 200
+    assert "Agent Runs" in resp.text
+    assert "security" in resp.text
+    assert "0 findings" in resp.text
 
 
 def test_findings_list_sorts_by_severity() -> None:
