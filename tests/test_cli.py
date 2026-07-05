@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,27 @@ def test_cli_help_smoke() -> None:
     assert "Developer tooling for software-system graph ingestion and analysis." in result.stdout
 
 
+def test_cli_plain_help_command() -> None:
+    result = runner.invoke(app, ["help"])
+
+    assert result.exit_code == 0
+    assert "Strata quickstart" in result.stdout
+    assert "strata run all --config strata.yml" in result.stdout
+    assert "docs/cli.md" in result.stdout
+
+
+def test_python_module_entrypoint_prints_help() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "strata.cli.main", "help"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0
+    assert "Strata quickstart" in result.stdout
+
+
 def test_cli_init_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     result = runner.invoke(app, ["init"])
@@ -48,6 +70,51 @@ def test_cli_init_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
     assert Path("strata.yml").is_file()
     loaded = load_config(Path("strata.yml"))
     assert loaded.system.name == "demo-commerce"
+
+
+def test_cli_config_template_stdout_includes_default_sections() -> None:
+    result = runner.invoke(app, ["config", "template"])
+
+    assert result.exit_code == 0
+    assert "system:" in result.stdout
+    assert "repositories:" in result.stdout
+    assert "agents:" in result.stdout
+
+
+def test_cli_config_template_can_write_local_llm_template(tmp_path: Path) -> None:
+    output_path = tmp_path / "strata.local.yml"
+
+    result = runner.invoke(
+        app,
+        [
+            "config",
+            "template",
+            "--output",
+            str(output_path),
+            "--with-llm-local",
+            "--llm-model",
+            "gemma4:test",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert output_path.is_file()
+    content = output_path.read_text(encoding="utf-8")
+    assert "provider: local" in content
+    assert "model: gemma4:test" in content
+    assert "graph_store:" in content
+
+
+def test_cli_config_validate_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    runner.invoke(app, ["init"])
+
+    result = runner.invoke(app, ["config", "validate", "--config", "strata.yml"])
+
+    assert result.exit_code == 0
+    assert "Valid config:" in result.stdout
+    assert "System: demo-commerce" in result.stdout
+    assert "LLM: disabled" in result.stdout
 
 
 def test_cli_ingest_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -73,6 +140,68 @@ def test_cli_ingest_invalid_config_shows_useful_error(
 
     assert result.exit_code != 0
     assert "system must be a mapping" in result.output
+
+
+def test_cli_run_debt_alias_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: dict[str, object] = {}
+
+    def _fake_run_agent(
+        agent_name: str,
+        *,
+        config: Path,
+        store_path: Path,
+        use_llm: bool | None,
+    ) -> None:
+        called["agent_name"] = agent_name
+        called["config"] = config
+        called["store_path"] = store_path
+        called["use_llm"] = use_llm
+
+    monkeypatch.setattr("strata.cli.main.run_agent_command", _fake_run_agent)
+
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "debt",
+            "--config",
+            "demo.yml",
+            "--store-path",
+            "findings.json",
+            "--no-llm",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert called == {
+        "agent_name": "debt",
+        "config": Path("demo.yml"),
+        "store_path": Path("findings.json"),
+        "use_llm": False,
+    }
+
+
+def test_cli_run_all_alias_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: dict[str, object] = {}
+
+    def _fake_run_all(*, config: Path, store_path: Path, use_llm: bool | None) -> None:
+        called["config"] = config
+        called["store_path"] = store_path
+        called["use_llm"] = use_llm
+
+    monkeypatch.setattr("strata.cli.main.run_all_agents_command", _fake_run_all)
+
+    result = runner.invoke(
+        app,
+        ["run", "all", "--config", "demo.yml", "--store-path", "findings.json", "--llm"],
+    )
+
+    assert result.exit_code == 0
+    assert called == {
+        "config": Path("demo.yml"),
+        "store_path": Path("findings.json"),
+        "use_llm": True,
+    }
 
 
 @pytest.mark.skipif(not _git_available(), reason="git CLI is required for debt agent CLI test")
@@ -257,6 +386,107 @@ extractors:
     )
 
 
+def test_cli_run_agent_merges_findings_into_communal_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    with runner.isolated_filesystem():
+        store_path = Path("findings.json")
+        LocalFindingStore(store_path).save_findings((_sample_security_finding(),))
+
+        class _FakeGraphStore:
+            def apply_mutations(self, _: list[Finding]) -> None:
+                return None
+
+        class _FakeIngestionService:
+            def __init__(self) -> None:
+                self.graph_store = _FakeGraphStore()
+
+            def ingest(self, config_path: Path):
+                return type(
+                    "Summary",
+                    (),
+                    {
+                        "config_path": config_path,
+                        "project_name": "demo",
+                        "events_emitted": 1,
+                        "nodes_upserted": 1,
+                        "edges_upserted": 1,
+                        "warnings": (),
+                    },
+                )()
+
+        class _FakeFindingProjector:
+            def project(self, findings: list[Finding]) -> list[Finding]:
+                return findings
+
+        monkeypatch.setattr("strata.cli.main.load_config", lambda _: object())
+        monkeypatch.setattr("strata.cli.main.IngestionService", _FakeIngestionService)
+        monkeypatch.setattr("strata.cli.main.FindingProjector", _FakeFindingProjector)
+        monkeypatch.setattr(
+            "strata.cli.main.run_named_agent",
+            lambda agent_name, **_: (_sample_finding(),) if agent_name == "debt" else (),
+        )
+
+        result = runner.invoke(
+            app,
+            ["run-agent", "debt", "--config", "strata.yml", "--store-path", str(store_path)],
+        )
+
+        assert result.exit_code == 0
+        stored_findings = LocalFindingStore(store_path).list_findings()
+        assert {finding.agent_name for finding in stored_findings} == {"debt", "security"}
+
+
+def test_cli_run_all_agents_writes_communal_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    with runner.isolated_filesystem():
+        store_path = Path("findings.json")
+
+        class _FakeGraphStore:
+            pass
+
+        class _FakeIngestionService:
+            def __init__(self) -> None:
+                self.graph_store = _FakeGraphStore()
+
+            def ingest(self, config_path: Path):
+                return type(
+                    "Summary",
+                    (),
+                    {
+                        "config_path": config_path,
+                        "project_name": "demo",
+                        "events_emitted": 1,
+                        "nodes_upserted": 1,
+                        "edges_upserted": 1,
+                        "warnings": (),
+                    },
+                )()
+
+        monkeypatch.setattr("strata.cli.main.load_config", lambda _: object())
+        monkeypatch.setattr("strata.cli.main.IngestionService", _FakeIngestionService)
+        monkeypatch.setattr(
+            "strata.cli.main.supported_agent_names",
+            lambda: ("debt", "security"),
+        )
+        monkeypatch.setattr(
+            "strata.cli.main.run_named_agent",
+            lambda agent_name, **_: (
+                (_sample_finding(),)
+                if agent_name == "debt"
+                else (_sample_security_finding(),)
+            ),
+        )
+
+        result = runner.invoke(
+            app,
+            ["run-all-agents", "--config", "strata.yml", "--store-path", str(store_path)],
+        )
+
+        assert result.exit_code == 0
+        assert "debt: 1 findings" in result.stdout
+        assert "security: 1 findings" in result.stdout
+        stored_findings = LocalFindingStore(store_path).list_findings()
+        assert {finding.agent_name for finding in stored_findings} == {"debt", "security"}
+
+
 def test_cli_findings_list_smoke() -> None:
     with runner.isolated_filesystem():
         store_path = Path("findings.json")
@@ -269,6 +499,23 @@ def test_cli_findings_list_smoke() -> None:
         assert result.exit_code == 0
         assert "finding:debt:" in result.stdout
         assert "Billing file has debt" in result.stdout
+
+
+def test_cli_findings_list_shows_agent_runs_even_when_zero_findings() -> None:
+    with runner.isolated_filesystem():
+        store_path = Path("findings.json")
+        store = LocalFindingStore(store_path)
+        store.save_agent_findings("security", ())
+
+        result = runner.invoke(
+            app,
+            ["findings", "list", "--store-path", str(store_path)],
+        )
+
+        assert result.exit_code == 0
+        assert "Agent runs:" in result.stdout
+        assert "security: 0 findings" in result.stdout
+        assert f"No findings found in {store_path}." in result.stdout
 
 
 def test_cli_findings_show_smoke() -> None:
@@ -304,6 +551,42 @@ def test_cli_graph_stats_smoke(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert "Edges:" in result.stdout
 
 
+def test_cli_ui_command_delegates_to_ui_helper(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: dict[str, object] = {}
+
+    def _fake_ui_main(argv: list[str]) -> None:
+        called["argv"] = argv
+
+    monkeypatch.setattr("strata.cli.main.ui_serve_main", _fake_ui_main)
+
+    result = runner.invoke(
+        app,
+        [
+            "ui",
+            "--config",
+            "demo.yml",
+            "--findings-store-path",
+            "findings.json",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "9000",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert called["argv"] == [
+        "--config",
+        "demo.yml",
+        "--findings-store-path",
+        "findings.json",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "9000",
+    ]
+
+
 def _sample_finding() -> Finding:
     file_node = GraphNodeReference(node_id="file:billing-service:src/app.py", node_type="File")
     return Finding.create(
@@ -326,6 +609,33 @@ def _sample_finding() -> Finding:
                 summary="Reduce file scope",
                 action="Split worker orchestration from request handling.",
                 priority="high",
+            ),
+        ),
+    )
+
+
+def _sample_security_finding() -> Finding:
+    file_node = GraphNodeReference(node_id="file:auth-service:src/auth.py", node_type="File")
+    return Finding.create(
+        agent_name="security",
+        title="Security review candidate",
+        severity=Severity.LOW,
+        confidence=0.41,
+        affected_nodes=(file_node,),
+        summary="A suspicious security path should be reviewed.",
+        evidence=(
+            EvidenceItem(
+                evidence_type="verification-status",
+                label="Verification status",
+                value="unverified",
+                source_node_id=file_node.node_id,
+            ),
+        ),
+        recommendations=(
+            Recommendation(
+                summary="Inspect the candidate path",
+                action="Review the surrounding authorization checks.",
+                priority="medium",
             ),
         ),
     )

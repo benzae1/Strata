@@ -16,6 +16,7 @@ _PROJECT_ROOT = Path(__file__).parent.parent
 _REQUIRED_DOCS = [
     "docs/architecture.md",
     "docs/graph-schema.md",
+    "docs/cli.md",
     "docs/config.md",
     "docs/extractors.md",
     "docs/agents.md",
@@ -101,9 +102,9 @@ def test_example_agent_returns_empty_for_empty_graph() -> None:
 
     import tempfile
 
-    with tempfile.NamedTemporaryFile(suffix=".yml", mode="w", delete=False) as f:
-        f.write(DEFAULT_CONFIG_YAML)
-        tmp = Path(f.name)
+    with tempfile.NamedTemporaryFile(suffix=".yml", mode="w", delete=False) as file_obj:
+        file_obj.write(DEFAULT_CONFIG_YAML)
+        tmp = Path(file_obj.name)
 
     config = load_config(tmp)
     tmp.unlink()
@@ -119,7 +120,6 @@ def test_example_agent_emits_finding_for_high_dependency_service(tmp_path: Path)
     from strata.core.references import GraphNodeReference
     from strata.examples.example_agent import ExampleHighDependencyAgent, _DEFAULT_THRESHOLD
     from strata.graph.memory import InMemoryGraphStore
-    from strata.graph.models import GraphEdge, GraphNode
 
     config_path = tmp_path / "strata.yml"
     config_path.write_text(DEFAULT_CONFIG_YAML, encoding="utf-8")
@@ -127,7 +127,6 @@ def test_example_agent_emits_finding_for_high_dependency_service(tmp_path: Path)
 
     store = InMemoryGraphStore()
 
-    # Add a service node
     store.apply_mutations(
         GraphMutationBatch(
             batch_name="test",
@@ -144,7 +143,6 @@ def test_example_agent_emits_finding_for_high_dependency_service(tmp_path: Path)
         )
     )
 
-    # Add enough DEPENDS_ON edges to exceed the threshold
     from strata.core.graph import GraphEdgeMutation
     from strata.core.references import GraphEdgeReference
 
@@ -153,14 +151,18 @@ def test_example_agent_emits_finding_for_high_dependency_service(tmp_path: Path)
             edge=GraphEdgeReference(
                 edge_type="DEPENDS_ON",
                 source=GraphNodeReference(
-                    node_id="service:billing", node_type="Service", labels=("Service",)
+                    node_id="service:billing",
+                    node_type="Service",
+                    labels=("Service",),
                 ),
                 target=GraphNodeReference(
-                    node_id=f"resource:dep-{i}", node_type="Resource", labels=("Resource",)
+                    node_id=f"resource:dep-{index}",
+                    node_type="Resource",
+                    labels=("Resource",),
                 ),
             )
         )
-        for i in range(_DEFAULT_THRESHOLD + 1)
+        for index in range(_DEFAULT_THRESHOLD + 1)
     )
     store.apply_mutations(
         GraphMutationBatch(batch_name="edges", edge_mutations=dep_mutations)
@@ -171,7 +173,7 @@ def test_example_agent_emits_finding_for_high_dependency_service(tmp_path: Path)
     assert len(findings) == 1
     finding = findings[0]
     assert finding.agent_name == ExampleHighDependencyAgent.name
-    assert "service:billing" in {n.node_id for n in finding.affected_nodes}
+    assert "service:billing" in {node.node_id for node in finding.affected_nodes}
     assert len(finding.evidence) >= 1
     assert len(finding.recommendations) >= 1
 
@@ -199,5 +201,5 @@ def test_example_extractor_events_have_required_fields(tmp_path: Path) -> None:
         assert event.subject_id, "subject_id must be non-empty"
         assert event.source_name, "source_name must be non-empty"
         assert isinstance(event.attributes, dict)
-        for k, v in event.attributes.items():
-            assert isinstance(k, str) and isinstance(v, str), "attributes must be str→str"
+        for key, value in event.attributes.items():
+            assert isinstance(key, str) and isinstance(value, str), "attributes must be str->str"

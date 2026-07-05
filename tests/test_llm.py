@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+from collections.abc import Callable
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -158,8 +159,12 @@ def test_local_adapter_maps_chat_completions_response_without_network(
 def test_local_adapter_maps_structured_chat_response_without_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    captured_payload: dict[str, object] = {}
     fake_module = ModuleType("openai")
-    fake_module.OpenAI = _build_fake_chat_factory('{"summary": "local structured"}')
+    fake_module.OpenAI = _build_fake_chat_factory(
+        '{"summary": "local structured"}',
+        on_create=lambda payload: captured_payload.update(payload),
+    )
     monkeypatch.setitem(sys.modules, "openai", fake_module)
 
     request = LLMRequest(
@@ -178,6 +183,11 @@ def test_local_adapter_maps_structured_chat_response_without_network(
 
     assert response.structured_payload == {"summary": "local structured"}
     assert response.text == '{"summary": "local structured"}'
+    assert captured_payload["response_format"] == {"type": "json_object"}
+    assert captured_payload["messages"] == [
+        {"role": "system", "content": "You are strict JSON."},
+        {"role": "user", "content": "Return a summary."},
+    ]
 
 
 def test_anthropic_adapter_maps_structured_sdk_response_without_network(
@@ -246,7 +256,11 @@ def _build_fake_openai_factory(output_text: str) -> type[object]:
     return _FakeOpenAI
 
 
-def _build_fake_chat_factory(content: str) -> type[object]:
+def _build_fake_chat_factory(
+    content: str,
+    *,
+    on_create: Callable[[dict[str, object]], None] | None = None,
+) -> type[object]:
     """Fake OpenAI client returning a Chat Completions-shaped response."""
 
     class _FakeOpenAI:
@@ -257,7 +271,9 @@ def _build_fake_chat_factory(content: str) -> type[object]:
                 completions=SimpleNamespace(create=self._create)
             )
 
-        def _create(self, **_: object) -> object:
+        def _create(self, **payload: object) -> object:
+            if on_create is not None:
+                on_create(payload)
             return SimpleNamespace(
                 model="chat-model",
                 choices=[
