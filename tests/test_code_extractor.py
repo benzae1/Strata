@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from strata.config import load_config
+from strata.core.ids import class_id, function_id
 from strata.extractors import CodeStructureExtractor, ExtractContext
 from strata.graph import ConfigEventProjector, InMemoryGraphStore
 
@@ -29,7 +30,30 @@ from collections import Counter
 
 class BillingService:
     def charge(self) -> int:
+        self.audit()
         return helper()
+
+    def audit(self) -> int:
+        return helper()
+
+
+class PremiumBillingService(BillingService):
+    def charge(self) -> int:
+        return BillingService.audit(self)
+
+
+class DuplicateA:
+    def run(self) -> int:
+        return 1
+
+
+class DuplicateB:
+    def run(self) -> int:
+        return 2
+
+
+def invoke_duplicate(service: object) -> int:
+    return service.run()
 
 
 def helper() -> int:
@@ -142,8 +166,74 @@ def test_python_function_and_class_extraction_finds_symbols(tmp_path: Path) -> N
     }
 
     assert "BillingService" in classes
+    assert "PremiumBillingService" in classes
     assert "BillingService.charge" in functions
+    assert "BillingService.audit" in functions
     assert "helper" in functions
+
+
+def test_python_call_extraction_only_emits_confident_edges(tmp_path: Path) -> None:
+    repo_path = _write_repository_fixture(tmp_path)
+    config = load_config(_write_config(tmp_path, repo_path))
+
+    events = CodeStructureExtractor().extract(
+        ExtractContext(config=config, observed_at=datetime.now(UTC))
+    )
+    call_edges = {
+        (
+            event.subject_id,
+            event.attributes["callee_function_id"],
+        )
+        for event in events
+        if event.event_type == "FunctionCallDiscovered"
+    }
+
+    assert (
+        function_id("billing-service", "src/billing/service.py", "BillingService.charge"),
+        function_id("billing-service", "src/billing/service.py", "BillingService.audit"),
+    ) in call_edges
+    assert (
+        function_id("billing-service", "src/billing/service.py", "BillingService.charge"),
+        function_id("billing-service", "src/billing/service.py", "helper"),
+    ) in call_edges
+    assert (
+        function_id(
+            "billing-service",
+            "src/billing/service.py",
+            "PremiumBillingService.charge",
+        ),
+        function_id("billing-service", "src/billing/service.py", "BillingService.audit"),
+    ) in call_edges
+    assert (
+        function_id("billing-service", "src/billing/service.py", "invoke_duplicate"),
+        function_id("billing-service", "src/billing/service.py", "DuplicateA.run"),
+    ) not in call_edges
+    assert (
+        function_id("billing-service", "src/billing/service.py", "invoke_duplicate"),
+        function_id("billing-service", "src/billing/service.py", "DuplicateB.run"),
+    ) not in call_edges
+
+
+def test_python_inheritance_extraction_only_emits_resolvable_edges(tmp_path: Path) -> None:
+    repo_path = _write_repository_fixture(tmp_path)
+    config = load_config(_write_config(tmp_path, repo_path))
+
+    events = CodeStructureExtractor().extract(
+        ExtractContext(config=config, observed_at=datetime.now(UTC))
+    )
+    inheritance_edges = {
+        (
+            event.subject_id,
+            event.attributes["base_class_id"],
+        )
+        for event in events
+        if event.event_type == "ClassInheritanceDiscovered"
+    }
+
+    assert (
+        class_id("billing-service", "src/billing/service.py", "PremiumBillingService"),
+        class_id("billing-service", "src/billing/service.py", "BillingService"),
+    ) in inheritance_edges
 
 
 def test_ignored_directories_are_skipped(tmp_path: Path) -> None:
@@ -178,3 +268,5 @@ def test_code_events_project_into_graph(tmp_path: Path) -> None:
     assert store.list_nodes(node_type="Function")
     assert store.list_nodes(node_type="Class")
     assert store.list_edges(edge_type="IMPORTS")
+    assert store.list_edges(edge_type="CALLS")
+    assert store.list_edges(edge_type="INHERITS")

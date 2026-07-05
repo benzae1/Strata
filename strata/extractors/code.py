@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -156,6 +157,7 @@ class CodeStructureExtractor:
         observed_at: datetime,
     ) -> list[CanonicalEvent]:
         events: list[CanonicalEvent] = []
+        symbols = _collect_symbol_index(tree)
 
         for import_event in _extract_import_events(
             tree=tree,
@@ -197,8 +199,44 @@ class CodeStructureExtractor:
                             "module_id": module_ref,
                             "qualified_name": function_name,
                         },
-                    )
+                        )
                 )
+
+        for caller_name, callee_name in _extract_function_calls(tree, symbols):
+            caller_ref = function_id(repository_name, relative_path, caller_name)
+            callee_ref = function_id(repository_name, relative_path, callee_name)
+            events.append(
+                CanonicalEvent(
+                    event_type="FunctionCallDiscovered",
+                    source_name=self.name,
+                    subject_id=caller_ref,
+                    observed_at=observed_at,
+                    attributes={
+                        "repository_id": repository_id,
+                        "file_id": file_ref,
+                        "module_id": module_ref,
+                        "callee_function_id": callee_ref,
+                    },
+                )
+            )
+
+        for child_name, base_name in _extract_class_inheritances(tree, symbols):
+            child_ref = class_id(repository_name, relative_path, child_name)
+            base_ref = class_id(repository_name, relative_path, base_name)
+            events.append(
+                CanonicalEvent(
+                    event_type="ClassInheritanceDiscovered",
+                    source_name=self.name,
+                    subject_id=child_ref,
+                    observed_at=observed_at,
+                    attributes={
+                        "repository_id": repository_id,
+                        "file_id": file_ref,
+                        "module_id": module_ref,
+                        "base_class_id": base_ref,
+                    },
+                )
+            )
 
         return events
 
@@ -284,3 +322,163 @@ def _extract_symbol_names(tree: ast.AST) -> list[tuple[str | None, str | None]]:
 
     visit(tree, ())
     return symbols
+
+
+class _SymbolIndex:
+    def __init__(self) -> None:
+        self.function_names: set[str] = set()
+        self.class_names: set[str] = set()
+        self.functions_by_simple_name: dict[str, set[str]] = defaultdict(set)
+        self.classes_by_simple_name: dict[str, set[str]] = defaultdict(set)
+        self.methods_by_class_name: dict[str, set[str]] = defaultdict(set)
+
+    def add_class(self, qualified_name: str) -> None:
+        self.class_names.add(qualified_name)
+        self.classes_by_simple_name[_simple_name(qualified_name)].add(qualified_name)
+
+    def add_function(self, qualified_name: str, *, class_name: str | None) -> None:
+        self.function_names.add(qualified_name)
+        self.functions_by_simple_name[_simple_name(qualified_name)].add(qualified_name)
+        if class_name is not None:
+            self.methods_by_class_name[class_name].add(_simple_name(qualified_name))
+
+
+def _collect_symbol_index(tree: ast.AST) -> _SymbolIndex:
+    index = _SymbolIndex()
+
+    def visit(node: ast.AST, parents: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                qualified_class = ".".join((*parents, child.name))
+                index.add_class(qualified_class)
+                visit(child, (*parents, child.name))
+                continue
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                qualified_function = ".".join((*parents, child.name))
+                parent_class = ".".join(parents) if parents else None
+                index.add_function(qualified_function, class_name=parent_class)
+                visit(child, parents)
+                continue
+            visit(child, parents)
+
+    visit(tree, ())
+    return index
+
+
+def _extract_function_calls(
+    tree: ast.AST,
+    symbols: _SymbolIndex,
+) -> tuple[tuple[str, str], ...]:
+    relationships: set[tuple[str, str]] = set()
+
+    def visit(
+        node: ast.AST,
+        *,
+        class_stack: tuple[str, ...],
+        current_function_name: str | None,
+    ) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                visit(
+                    child,
+                    class_stack=(*class_stack, child.name),
+                    current_function_name=current_function_name,
+                )
+                continue
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function_name = ".".join((*class_stack, child.name))
+                visit(
+                    child,
+                    class_stack=class_stack,
+                    current_function_name=function_name,
+                )
+                continue
+            if isinstance(child, ast.Call) and current_function_name is not None:
+                callee_name = _resolve_called_function_name(
+                    child.func,
+                    current_class_name=".".join(class_stack) or None,
+                    symbols=symbols,
+                )
+                if callee_name is not None:
+                    relationships.add((current_function_name, callee_name))
+            visit(child, class_stack=class_stack, current_function_name=current_function_name)
+
+    visit(tree, class_stack=(), current_function_name=None)
+    return tuple(sorted(relationships))
+
+
+def _extract_class_inheritances(
+    tree: ast.AST,
+    symbols: _SymbolIndex,
+) -> tuple[tuple[str, str], ...]:
+    relationships: set[tuple[str, str]] = set()
+
+    def visit(node: ast.AST, parents: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                child_name = ".".join((*parents, child.name))
+                for base in child.bases:
+                    base_name = _resolve_class_name(base, symbols)
+                    if base_name is not None:
+                        relationships.add((child_name, base_name))
+                visit(child, (*parents, child.name))
+                continue
+            visit(child, parents)
+
+    visit(tree, ())
+    return tuple(sorted(relationships))
+
+
+def _resolve_called_function_name(
+    node: ast.AST,
+    *,
+    current_class_name: str | None,
+    symbols: _SymbolIndex,
+) -> str | None:
+    if isinstance(node, ast.Name):
+        return _resolve_unique_name(symbols.functions_by_simple_name, node.id)
+
+    if not isinstance(node, ast.Attribute):
+        return None
+
+    if isinstance(node.value, ast.Name) and node.value.id in {"self", "cls"}:
+        if current_class_name is None:
+            return None
+        if node.attr not in symbols.methods_by_class_name.get(current_class_name, set()):
+            return None
+        candidate = f"{current_class_name}.{node.attr}"
+        return candidate if candidate in symbols.function_names else None
+
+    if isinstance(node.value, ast.Name):
+        class_name = _resolve_unique_name(symbols.classes_by_simple_name, node.value.id)
+        if class_name is None:
+            return None
+        candidate = f"{class_name}.{node.attr}"
+        return candidate if candidate in symbols.function_names else None
+
+    return None
+
+
+def _resolve_class_name(node: ast.AST, symbols: _SymbolIndex) -> str | None:
+    if isinstance(node, ast.Name):
+        return _resolve_unique_name(symbols.classes_by_simple_name, node.id)
+
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        parent_name = _resolve_unique_name(symbols.classes_by_simple_name, node.value.id)
+        if parent_name is None:
+            return None
+        candidate = f"{parent_name}.{node.attr}"
+        return candidate if candidate in symbols.class_names else None
+
+    return None
+
+
+def _resolve_unique_name(index: dict[str, set[str]], name: str) -> str | None:
+    matches = sorted(index.get(name, ()))
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def _simple_name(qualified_name: str) -> str:
+    return qualified_name.rsplit(".", maxsplit=1)[-1]

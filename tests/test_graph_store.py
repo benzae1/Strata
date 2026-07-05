@@ -8,7 +8,7 @@ from pathlib import Path
 from strata.config import DEFAULT_CONFIG_YAML, load_config
 from strata.core.graph import GraphEdgeMutation, GraphMutationBatch, GraphNodeMutation
 from strata.core.references import GraphEdgeReference, GraphNodeReference
-from strata.extractors import ConfigExtractor, ExtractContext
+from strata.extractors import CodeStructureExtractor, ConfigExtractor, ExtractContext
 from strata.graph import ConfigEventProjector, InMemoryGraphStore
 
 
@@ -157,3 +157,76 @@ def test_reapplying_same_projection_is_idempotent(tmp_path: Path) -> None:
     assert second_stats.node_counts_by_type["Repository"] == 1
     assert second_stats.node_counts_by_type["Capability"] == 1
     assert second_stats.edge_counts_by_type["DEPENDS_ON"] == 2
+
+
+def test_code_relationship_projection_is_idempotent(tmp_path: Path) -> None:
+    repo_path = tmp_path / "billing-service"
+    source_path = repo_path / "src" / "billing"
+    source_path.mkdir(parents=True)
+    (source_path / "__init__.py").write_text("", encoding="utf-8")
+    (source_path / "service.py").write_text(
+        """
+class Base:
+    def helper(self) -> int:
+        return 1
+
+
+class Child(Base):
+    def run(self) -> int:
+        return Base.helper(self)
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+
+    config_path = tmp_path / "strata.yml"
+    config_path.write_text(
+        f"""
+system:
+  name: demo
+
+repositories:
+  - name: billing-service
+    path: {repo_path.as_posix()}
+    service: billing
+
+services:
+  - id: billing
+    name: Billing
+    owns:
+      team: payments
+
+teams:
+  - id: payments
+    name: Payments
+
+capabilities: []
+incidents:
+  - path: ./incidents.json
+
+agents:
+  debt:
+    enabled: true
+    thresholds:
+      high_risk: 0.75
+      medium_risk: 0.5
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    config = load_config(config_path)
+    events = CodeStructureExtractor().extract(
+        ExtractContext(config=config, observed_at=datetime(2026, 1, 1, tzinfo=UTC))
+    )
+    projector = ConfigEventProjector()
+    batch = projector.project(events)
+    store = InMemoryGraphStore()
+
+    store.apply_mutations(batch)
+    first_stats = store.graph_stats()
+    store.apply_mutations(batch)
+    second_stats = store.graph_stats()
+
+    assert first_stats == second_stats
+    assert second_stats.edge_counts_by_type["CALLS"] == 1
+    assert second_stats.edge_counts_by_type["INHERITS"] == 1

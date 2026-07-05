@@ -387,6 +387,26 @@ def _project_edges(event: CanonicalEvent) -> list[GraphEdgeMutation]:
                 "Class",
             ),
         ]
+    if event.event_type == "FunctionCallDiscovered":
+        return [
+            _edge_mutation(
+                "CALLS",
+                event.subject_id,
+                "Function",
+                event.attributes["callee_function_id"],
+                "Function",
+            ),
+        ]
+    if event.event_type == "ClassInheritanceDiscovered":
+        return [
+            _edge_mutation(
+                "INHERITS",
+                event.subject_id,
+                "Class",
+                event.attributes["base_class_id"],
+                "Class",
+            ),
+        ]
     if event.event_type == "CommitDiscovered":
         return [
             _edge_mutation(

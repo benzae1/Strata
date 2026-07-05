@@ -96,6 +96,8 @@ Written by `FindingProjector` after an agent run. Not produced by extractors.
 | `CONTAINS` | Module | Class | Class is declared in the module |
 | `CONTAINS` | Repository | Commit | Commit belongs to the repository |
 | `IMPORTS` | Module | ModuleReference | Module imports another module |
+| `CALLS` | Function | Function | Resolved intra-repo call from one Python function or method to another |
+| `INHERITS` | Class | Class | Resolved intra-repo Python class inheritance relationship |
 | `TOUCHED` | Commit | File | Commit modified the file |
 | `AUTHORED` | Engineer | Commit | Engineer authored the commit |
 | `SUPPORTS` | Engineer | Team | Engineer is a member of the team |
@@ -107,6 +109,10 @@ Written by `FindingProjector` after an agent run. Not produced by extractors.
 | `AFFECTS` | Finding | File | Finding targets a graph node |
 | `SUPPORTED_BY` | Finding | Evidence | Evidence item supports the finding |
 | `RECOMMENDS` | Finding | Recommendation | Finding carries a recommendation |
+
+`CALLS` and `INHERITS` are emitted only for relationships the Python AST extractor
+can resolve confidently within the scanned repository set. Ambiguous or dynamic
+references are skipped rather than guessed.
 
 ## Node ID Conventions
 
