@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from hashlib import sha256
+from pathlib import Path
 
 from strata.llm.client import JSONValue, LLMClient, LLMRequest, LLMResponse
 
@@ -44,4 +45,16 @@ class FakeLLMClient(LLMClient):
                 "FakeLLMClient has no canned response for request hash "
                 f"{response_key}. Register one with add_response()."
             ) from exc
+
+    @classmethod
+    def load_fixtures(cls, path: Path) -> "FakeLLMClient":
+        """Load canned responses from a cache/record JSON file written by CachingLLMClient."""
+        from strata.llm.cache import _load_json_file, response_from_dict
+
+        raw = _load_json_file(path)
+        responses: dict[str, LLMResponse] = {}
+        for key, data in raw.items():
+            if isinstance(data, dict):
+                responses[key] = response_from_dict(data)
+        return cls(responses)
 

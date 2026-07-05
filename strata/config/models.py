@@ -269,6 +269,24 @@ class SecurityWeightsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class LLMCacheConfig:
+    """Content-addressed response cache, token budget, record mode, and audit log settings."""
+
+    enabled: bool = False
+    path: Path | None = None
+    max_tokens_per_run: int | None = None
+    record: bool = False
+    record_path: Path | None = None
+    audit_log_path: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_tokens_per_run is not None and self.max_tokens_per_run <= 0:
+            raise ValueError("llm.cache.max_tokens_per_run must be greater than zero.")
+        if self.record and self.record_path is None:
+            raise ValueError("llm.cache.record_path is required when llm.cache.record is true.")
+
+
+@dataclass(frozen=True, slots=True)
 class LLMConfig:
     """Top-level LLM provider configuration."""
 
@@ -279,6 +297,7 @@ class LLMConfig:
     api_key_env: str | None = None
     max_output_tokens: int = 1024
     prompt_version: str | None = None
+    cache: LLMCacheConfig = field(default_factory=LLMCacheConfig)
 
     def __post_init__(self) -> None:
         object.__setattr__(

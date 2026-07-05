@@ -21,6 +21,7 @@ from strata.config.models import (
     GitExtractorConfig,
     GraphStoreConfig,
     IncidentSourceConfig,
+    LLMCacheConfig,
     LLMConfig,
     RepositoryConfig,
     SecurityAgentConfig,
@@ -148,7 +149,7 @@ def load_config(config_path: Path) -> StrataConfig:
         _require_list(raw_data, "incidents"),
         config_dir=resolved_path.parent,
     )
-    llm = _parse_llm(raw_data.get("llm", {}))
+    llm = _parse_llm(raw_data.get("llm", {}), config_dir=resolved_path.parent)
     agents = _parse_agents(_require_mapping(raw_data, "agents", context="root"))
     extractors = _parse_extractors(raw_data.get("extractors", {}))
     graph_store = _parse_graph_store(
@@ -512,7 +513,7 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
         raise ConfigError(str(exc)) from exc
 
 
-def _parse_llm(raw: Any) -> LLMConfig:
+def _parse_llm(raw: Any, *, config_dir: Path) -> LLMConfig:
     if not isinstance(raw, Mapping):
         raise ConfigError("llm must be a mapping if provided.")
     _reject_unknown_keys(
@@ -525,9 +526,11 @@ def _parse_llm(raw: Any) -> LLMConfig:
             "api_key_env",
             "max_output_tokens",
             "prompt_version",
+            "cache",
         },
         context="llm",
     )
+    cache = _parse_llm_cache(raw.get("cache", {}), config_dir=config_dir)
     try:
         return LLMConfig(
             enabled=_optional_bool_in_context(raw, "enabled", default=False, context="llm"),
@@ -542,6 +545,56 @@ def _parse_llm(raw: Any) -> LLMConfig:
                 context="llm",
             ),
             prompt_version=_optional_string(raw, "prompt_version", context="llm"),
+            cache=cache,
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
+def _parse_llm_cache(raw: Any, *, config_dir: Path) -> LLMCacheConfig:
+    if not isinstance(raw, Mapping):
+        raise ConfigError("llm.cache must be a mapping if provided.")
+    _reject_unknown_keys(
+        raw,
+        {"enabled", "path", "max_tokens_per_run", "record", "record_path", "audit_log_path"},
+        context="llm.cache",
+    )
+    raw_path = raw.get("path")
+    resolved_path: Path | None = None
+    if raw_path is not None:
+        if not isinstance(raw_path, str):
+            raise ConfigError("llm.cache.path must be a string.")
+        resolved_path = _resolve_relative_path(raw_path, config_dir=config_dir)
+
+    raw_record_path = raw.get("record_path")
+    resolved_record_path: Path | None = None
+    if raw_record_path is not None:
+        if not isinstance(raw_record_path, str):
+            raise ConfigError("llm.cache.record_path must be a string.")
+        resolved_record_path = _resolve_relative_path(raw_record_path, config_dir=config_dir)
+
+    raw_audit_path = raw.get("audit_log_path")
+    resolved_audit_path: Path | None = None
+    if raw_audit_path is not None:
+        if not isinstance(raw_audit_path, str):
+            raise ConfigError("llm.cache.audit_log_path must be a string.")
+        resolved_audit_path = _resolve_relative_path(raw_audit_path, config_dir=config_dir)
+
+    raw_max_tokens = raw.get("max_tokens_per_run")
+    max_tokens: int | None = None
+    if raw_max_tokens is not None:
+        if not isinstance(raw_max_tokens, int) or isinstance(raw_max_tokens, bool):
+            raise ConfigError("llm.cache.max_tokens_per_run must be an integer.")
+        max_tokens = raw_max_tokens
+
+    try:
+        return LLMCacheConfig(
+            enabled=_optional_bool_in_context(raw, "enabled", default=False, context="llm.cache"),
+            path=resolved_path,
+            max_tokens_per_run=max_tokens,
+            record=_optional_bool_in_context(raw, "record", default=False, context="llm.cache"),
+            record_path=resolved_record_path,
+            audit_log_path=resolved_audit_path,
         )
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
