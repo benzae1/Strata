@@ -210,6 +210,65 @@ class DebtWeightsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class SecurityThresholdsConfig:
+    """Threshold values for deterministic security candidate generation."""
+
+    high_priority: float = 0.75
+    candidate: float = 0.45
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "high_priority",
+            require_probability(
+                self.high_priority,
+                field_name="agents.security.thresholds.high_priority",
+            ),
+        )
+        object.__setattr__(
+            self,
+            "candidate",
+            require_probability(
+                self.candidate,
+                field_name="agents.security.thresholds.candidate",
+            ),
+        )
+        if self.candidate > self.high_priority:
+            raise ValueError(
+                "agents.security.thresholds.candidate must be less than or equal to high_priority."
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class SecurityWeightsConfig:
+    """Transparent signal weights for deterministic security candidates."""
+
+    sensitive_dependency: float = 0.30
+    call_path: float = 0.25
+    risky_change_surface: float = 0.20
+    unsafe_import: float = 0.15
+    risky_inheritance: float = 0.10
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "sensitive_dependency",
+            "call_path",
+            "risky_change_surface",
+            "unsafe_import",
+            "risky_inheritance",
+        ):
+            value = getattr(self, field_name)
+            object.__setattr__(
+                self,
+                field_name,
+                require_probability(
+                    value,
+                    field_name=f"agents.security.weights.{field_name}",
+                ),
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class LLMConfig:
     """Top-level LLM provider configuration."""
 
@@ -315,10 +374,21 @@ class DebtAgentConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class SecurityAgentConfig:
+    """Configuration for deterministic security candidate generation."""
+
+    enabled: bool = False
+    thresholds: SecurityThresholdsConfig = field(default_factory=SecurityThresholdsConfig)
+    weights: SecurityWeightsConfig = field(default_factory=SecurityWeightsConfig)
+    llm: AgentLLMConfig = field(default_factory=AgentLLMConfig)
+
+
+@dataclass(frozen=True, slots=True)
 class AgentsConfig:
     """Agent configuration map."""
 
     debt: DebtAgentConfig
+    security: SecurityAgentConfig = field(default_factory=SecurityAgentConfig)
 
 
 @dataclass(frozen=True, slots=True)

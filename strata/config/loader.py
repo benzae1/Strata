@@ -23,6 +23,9 @@ from strata.config.models import (
     IncidentSourceConfig,
     LLMConfig,
     RepositoryConfig,
+    SecurityAgentConfig,
+    SecurityThresholdsConfig,
+    SecurityWeightsConfig,
     ServiceConfig,
     ServiceOwnershipConfig,
     StrataConfig,
@@ -301,7 +304,7 @@ def _parse_incidents(
 
 
 def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
-    _reject_unknown_keys(raw, {"debt"}, context="agents")
+    _reject_unknown_keys(raw, {"debt", "security"}, context="agents")
     debt_mapping = _require_mapping(raw, "debt", context="agents")
     _reject_unknown_keys(
         debt_mapping,
@@ -330,6 +333,44 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
         llm_mapping,
         {"enabled", "provider", "model", "confidence_cap", "max_findings"},
         context="agents.debt.llm",
+    )
+    security_mapping = raw.get("security", {})
+    if not isinstance(security_mapping, Mapping):
+        raise ConfigError("agents.security must be a mapping if provided.")
+    _reject_unknown_keys(
+        security_mapping,
+        {"enabled", "thresholds", "weights", "llm"},
+        context="agents.security",
+    )
+    security_thresholds_mapping = security_mapping.get("thresholds", {})
+    if not isinstance(security_thresholds_mapping, Mapping):
+        raise ConfigError("agents.security.thresholds must be a mapping if provided.")
+    _reject_unknown_keys(
+        security_thresholds_mapping,
+        {"high_priority", "candidate"},
+        context="agents.security.thresholds",
+    )
+    security_weights_mapping = security_mapping.get("weights", {})
+    if not isinstance(security_weights_mapping, Mapping):
+        raise ConfigError("agents.security.weights must be a mapping if provided.")
+    _reject_unknown_keys(
+        security_weights_mapping,
+        {
+            "sensitive_dependency",
+            "call_path",
+            "risky_change_surface",
+            "unsafe_import",
+            "risky_inheritance",
+        },
+        context="agents.security.weights",
+    )
+    security_llm_mapping = security_mapping.get("llm", {})
+    if not isinstance(security_llm_mapping, Mapping):
+        raise ConfigError("agents.security.llm must be a mapping if provided.")
+    _reject_unknown_keys(
+        security_llm_mapping,
+        {"enabled", "provider", "model", "confidence_cap", "max_findings"},
+        context="agents.security.llm",
     )
 
     try:
@@ -381,7 +422,91 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
                         context="agents.debt.llm",
                     ),
                 ),
-            )
+            ),
+            security=SecurityAgentConfig(
+                enabled=_optional_bool_in_context(
+                    security_mapping,
+                    "enabled",
+                    default=False,
+                    context="agents.security",
+                ),
+                thresholds=SecurityThresholdsConfig(
+                    high_priority=_optional_float_in_context(
+                        security_thresholds_mapping,
+                        "high_priority",
+                        default=0.75,
+                        context="agents.security.thresholds",
+                    ),
+                    candidate=_optional_float_in_context(
+                        security_thresholds_mapping,
+                        "candidate",
+                        default=0.45,
+                        context="agents.security.thresholds",
+                    ),
+                ),
+                weights=SecurityWeightsConfig(
+                    sensitive_dependency=_optional_float_in_context(
+                        security_weights_mapping,
+                        "sensitive_dependency",
+                        default=0.30,
+                        context="agents.security.weights",
+                    ),
+                    call_path=_optional_float_in_context(
+                        security_weights_mapping,
+                        "call_path",
+                        default=0.25,
+                        context="agents.security.weights",
+                    ),
+                    risky_change_surface=_optional_float_in_context(
+                        security_weights_mapping,
+                        "risky_change_surface",
+                        default=0.20,
+                        context="agents.security.weights",
+                    ),
+                    unsafe_import=_optional_float_in_context(
+                        security_weights_mapping,
+                        "unsafe_import",
+                        default=0.15,
+                        context="agents.security.weights",
+                    ),
+                    risky_inheritance=_optional_float_in_context(
+                        security_weights_mapping,
+                        "risky_inheritance",
+                        default=0.10,
+                        context="agents.security.weights",
+                    ),
+                ),
+                llm=AgentLLMConfig(
+                    enabled=_optional_bool_in_context(
+                        security_llm_mapping,
+                        "enabled",
+                        default=False,
+                        context="agents.security.llm",
+                    ),
+                    provider=_optional_string(
+                        security_llm_mapping,
+                        "provider",
+                        context="agents.security.llm",
+                    ),
+                    model=_optional_string(
+                        security_llm_mapping,
+                        "model",
+                        context="agents.security.llm",
+                    ),
+                    confidence_cap=_optional_float_in_context(
+                        security_llm_mapping,
+                        "confidence_cap",
+                        default=0.6,
+                        context="agents.security.llm",
+                    ),
+                    max_findings=_optional_int(
+                        security_llm_mapping,
+                        "max_findings",
+                        default=5,
+                        context="agents.security.llm",
+                    ),
+                ),
+            ),
         )
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc

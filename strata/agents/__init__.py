@@ -26,6 +26,13 @@ from strata.agents.hybrid import (
     llm_finding_id,
     provenance_evidence,
 )
+from strata.agents.security import (
+    DeterministicSecurityCandidateAgent,
+    SecuritySignalSet,
+    SignalScore as SecuritySignalScore,
+    WeightedSecurityScore,
+    calculate_weighted_security_score,
+)
 
 __all__ = [
     "ChurnSignalInput",
@@ -33,16 +40,21 @@ __all__ = [
     "DebtSignalSet",
     "HybridAgent",
     "IncidentSignalInput",
+    "DeterministicSecurityCandidateAgent",
     "OwnershipSignalInput",
     "OwnershipWeightedDebtAgent",
+    "SecuritySignalScore",
+    "SecuritySignalSet",
     "SignalScore",
     "SystemImportanceSignalInput",
     "TestGapSignalInput",
+    "WeightedSecurityScore",
     "WeightedDebtScore",
     "calculate_churn_score",
     "calculate_complexity_score",
     "calculate_incident_correlation_score",
     "calculate_ownership_risk_score",
+    "calculate_weighted_security_score",
     "calculate_system_importance_score",
     "calculate_test_gap_score",
     "calculate_weighted_debt_score",

@@ -25,6 +25,7 @@ def test_valid_config_parses_successfully(tmp_path: Path) -> None:
     assert loaded.extractors.git.churn_window_days == 90
     assert loaded.llm.enabled is False
     assert loaded.agents.debt.llm.enabled is False
+    assert loaded.agents.security.enabled is False
 
 
 def test_invalid_config_produces_clear_validation_error(tmp_path: Path) -> None:
@@ -189,6 +190,41 @@ def test_agent_llm_block_parses_with_overrides(tmp_path: Path) -> None:
     assert loaded.agents.debt.llm.model == "gpt-5-mini"
     assert loaded.agents.debt.llm.confidence_cap == pytest.approx(0.55)
     assert loaded.agents.debt.llm.max_findings == 3
+
+
+def test_security_agent_block_parses_with_thresholds_and_weights(tmp_path: Path) -> None:
+    config_path = tmp_path / "strata.yml"
+    config_path.write_text(
+        DEFAULT_CONFIG_YAML
+        + (
+            "\nagents:\n"
+            "  debt:\n"
+            "    enabled: true\n"
+            "    thresholds:\n"
+            "      high_risk: 0.75\n"
+            "      medium_risk: 0.5\n"
+            "  security:\n"
+            "    enabled: true\n"
+            "    thresholds:\n"
+            "      high_priority: 0.80\n"
+            "      candidate: 0.55\n"
+            "    weights:\n"
+            "      sensitive_dependency: 0.35\n"
+            "      call_path: 0.25\n"
+            "      risky_change_surface: 0.15\n"
+            "      unsafe_import: 0.15\n"
+            "      risky_inheritance: 0.10\n"
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = load_config(config_path)
+
+    assert loaded.agents.security.enabled is True
+    assert loaded.agents.security.thresholds.high_priority == pytest.approx(0.80)
+    assert loaded.agents.security.thresholds.candidate == pytest.approx(0.55)
+    assert loaded.agents.security.weights.sensitive_dependency == pytest.approx(0.35)
+    assert loaded.agents.security.weights.call_path == pytest.approx(0.25)
 
 
 def test_unknown_llm_provider_is_rejected(tmp_path: Path) -> None:
