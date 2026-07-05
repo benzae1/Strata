@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from strata.core._validation import require_non_empty_text, require_probability
+from strata.llm.providers import PROVIDER_REGISTRY
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,12 +210,108 @@ class DebtWeightsConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class LLMConfig:
+    """Top-level LLM provider configuration."""
+
+    enabled: bool = False
+    provider: str = "anthropic"
+    model: str | None = None
+    base_url: str | None = None
+    api_key_env: str | None = None
+    max_output_tokens: int = 1024
+    prompt_version: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "provider",
+            require_non_empty_text(self.provider, field_name="llm.provider"),
+        )
+        if self.provider not in PROVIDER_REGISTRY:
+            supported = ", ".join(sorted(PROVIDER_REGISTRY))
+            raise ValueError(
+                f"llm.provider must be one of {supported}, got '{self.provider}'."
+            )
+        if self.model is not None:
+            object.__setattr__(
+                self,
+                "model",
+                require_non_empty_text(self.model, field_name="llm.model"),
+            )
+        if self.base_url is not None:
+            object.__setattr__(
+                self,
+                "base_url",
+                require_non_empty_text(self.base_url, field_name="llm.base_url"),
+            )
+        if self.api_key_env is not None:
+            object.__setattr__(
+                self,
+                "api_key_env",
+                require_non_empty_text(self.api_key_env, field_name="llm.api_key_env"),
+            )
+        if self.prompt_version is not None:
+            object.__setattr__(
+                self,
+                "prompt_version",
+                require_non_empty_text(self.prompt_version, field_name="llm.prompt_version"),
+            )
+        if self.max_output_tokens <= 0:
+            raise ValueError("llm.max_output_tokens must be greater than zero.")
+        if self.enabled and self.model is None:
+            raise ValueError("llm.model is required when llm.enabled is true.")
+        if self.enabled and self.prompt_version is None:
+            raise ValueError("llm.prompt_version is required when llm.enabled is true.")
+        if self.enabled and self.provider == "local" and self.base_url is None:
+            raise ValueError("llm.base_url is required when llm.provider is 'local'.")
+
+
+@dataclass(frozen=True, slots=True)
+class AgentLLMConfig:
+    """Per-agent LLM enablement and override settings."""
+
+    enabled: bool = False
+    provider: str | None = None
+    model: str | None = None
+    confidence_cap: float = 0.6
+    max_findings: int = 5
+
+    def __post_init__(self) -> None:
+        if self.provider is not None:
+            object.__setattr__(
+                self,
+                "provider",
+                require_non_empty_text(self.provider, field_name="agents.debt.llm.provider"),
+            )
+            if self.provider not in PROVIDER_REGISTRY:
+                supported = ", ".join(sorted(PROVIDER_REGISTRY))
+                raise ValueError(
+                    "agents.debt.llm.provider must be one of "
+                    f"{supported}, got '{self.provider}'."
+                )
+        if self.model is not None:
+            object.__setattr__(
+                self,
+                "model",
+                require_non_empty_text(self.model, field_name="agents.debt.llm.model"),
+            )
+        object.__setattr__(
+            self,
+            "confidence_cap",
+            require_probability(self.confidence_cap, field_name="agents.debt.llm.confidence_cap"),
+        )
+        if self.max_findings <= 0:
+            raise ValueError("agents.debt.llm.max_findings must be greater than zero.")
+
+
+@dataclass(frozen=True, slots=True)
 class DebtAgentConfig:
     """Configuration for the ownership-weighted debt agent."""
 
     enabled: bool
     thresholds: DebtThresholdsConfig
     weights: DebtWeightsConfig = field(default_factory=DebtWeightsConfig)
+    llm: AgentLLMConfig = field(default_factory=AgentLLMConfig)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +369,7 @@ class StrataConfig:
     incidents: tuple[IncidentSourceConfig, ...]
     agents: AgentsConfig
     config_path: Path
+    llm: LLMConfig = field(default_factory=LLMConfig)
     extractors: ExtractorsConfig = field(default_factory=ExtractorsConfig)
     graph_store: GraphStoreConfig = field(default_factory=GraphStoreConfig)
 

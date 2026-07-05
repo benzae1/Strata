@@ -11,6 +11,7 @@ from typing import Any, TypeVar
 import yaml
 
 from strata.config.models import (
+    AgentLLMConfig,
     AgentsConfig,
     CapabilityConfig,
     DebtAgentConfig,
@@ -20,6 +21,7 @@ from strata.config.models import (
     GitExtractorConfig,
     GraphStoreConfig,
     IncidentSourceConfig,
+    LLMConfig,
     RepositoryConfig,
     ServiceConfig,
     ServiceOwnershipConfig,
@@ -122,6 +124,7 @@ def load_config(config_path: Path) -> StrataConfig:
         "capabilities",
         "incidents",
         "agents",
+        "llm",
         "extractors",
         "graph_store",
     }
@@ -142,6 +145,7 @@ def load_config(config_path: Path) -> StrataConfig:
         _require_list(raw_data, "incidents"),
         config_dir=resolved_path.parent,
     )
+    llm = _parse_llm(raw_data.get("llm", {}))
     agents = _parse_agents(_require_mapping(raw_data, "agents", context="root"))
     extractors = _parse_extractors(raw_data.get("extractors", {}))
     graph_store = _parse_graph_store(
@@ -187,6 +191,7 @@ def load_config(config_path: Path) -> StrataConfig:
         capabilities=capabilities,
         incidents=incidents,
         agents=agents,
+        llm=llm,
         extractors=extractors,
         graph_store=graph_store,
         config_path=resolved_path,
@@ -298,7 +303,11 @@ def _parse_incidents(
 def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
     _reject_unknown_keys(raw, {"debt"}, context="agents")
     debt_mapping = _require_mapping(raw, "debt", context="agents")
-    _reject_unknown_keys(debt_mapping, {"enabled", "thresholds", "weights"}, context="agents.debt")
+    _reject_unknown_keys(
+        debt_mapping,
+        {"enabled", "thresholds", "weights", "llm"},
+        context="agents.debt",
+    )
     thresholds_mapping = _require_mapping(debt_mapping, "thresholds", context="agents.debt")
     _reject_unknown_keys(
         thresholds_mapping,
@@ -314,31 +323,103 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
         {"complexity", "churn", "ownership_risk", "test_gap", "incident"},
         context="agents.debt.weights",
     )
-
-    return AgentsConfig(
-        debt=DebtAgentConfig(
-            enabled=_require_bool(debt_mapping, "enabled", context="agents.debt"),
-            thresholds=DebtThresholdsConfig(
-                high_risk=_require_float(
-                    thresholds_mapping,
-                    "high_risk",
-                    context="agents.debt.thresholds",
-                ),
-                medium_risk=_require_float(
-                    thresholds_mapping,
-                    "medium_risk",
-                    context="agents.debt.thresholds",
-                ),
-            ),
-            weights=DebtWeightsConfig(
-                complexity=_optional_float(weights_mapping, "complexity", default=0.25),
-                churn=_optional_float(weights_mapping, "churn", default=0.25),
-                ownership_risk=_optional_float(weights_mapping, "ownership_risk", default=0.20),
-                test_gap=_optional_float(weights_mapping, "test_gap", default=0.15),
-                incident=_optional_float(weights_mapping, "incident", default=0.15),
-            ),
-        )
+    llm_mapping = debt_mapping.get("llm", {})
+    if not isinstance(llm_mapping, Mapping):
+        raise ConfigError("agents.debt.llm must be a mapping if provided.")
+    _reject_unknown_keys(
+        llm_mapping,
+        {"enabled", "provider", "model", "confidence_cap", "max_findings"},
+        context="agents.debt.llm",
     )
+
+    try:
+        return AgentsConfig(
+            debt=DebtAgentConfig(
+                enabled=_require_bool(debt_mapping, "enabled", context="agents.debt"),
+                thresholds=DebtThresholdsConfig(
+                    high_risk=_require_float(
+                        thresholds_mapping,
+                        "high_risk",
+                        context="agents.debt.thresholds",
+                    ),
+                    medium_risk=_require_float(
+                        thresholds_mapping,
+                        "medium_risk",
+                        context="agents.debt.thresholds",
+                    ),
+                ),
+                weights=DebtWeightsConfig(
+                    complexity=_optional_float(weights_mapping, "complexity", default=0.25),
+                    churn=_optional_float(weights_mapping, "churn", default=0.25),
+                    ownership_risk=_optional_float(
+                        weights_mapping,
+                        "ownership_risk",
+                        default=0.20,
+                    ),
+                    test_gap=_optional_float(weights_mapping, "test_gap", default=0.15),
+                    incident=_optional_float(weights_mapping, "incident", default=0.15),
+                ),
+                llm=AgentLLMConfig(
+                    enabled=_optional_bool_in_context(
+                        llm_mapping,
+                        "enabled",
+                        default=False,
+                        context="agents.debt.llm",
+                    ),
+                    provider=_optional_string(llm_mapping, "provider", context="agents.debt.llm"),
+                    model=_optional_string(llm_mapping, "model", context="agents.debt.llm"),
+                    confidence_cap=_optional_float_in_context(
+                        llm_mapping,
+                        "confidence_cap",
+                        default=0.6,
+                        context="agents.debt.llm",
+                    ),
+                    max_findings=_optional_int(
+                        llm_mapping,
+                        "max_findings",
+                        default=5,
+                        context="agents.debt.llm",
+                    ),
+                ),
+            )
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
+def _parse_llm(raw: Any) -> LLMConfig:
+    if not isinstance(raw, Mapping):
+        raise ConfigError("llm must be a mapping if provided.")
+    _reject_unknown_keys(
+        raw,
+        {
+            "enabled",
+            "provider",
+            "model",
+            "base_url",
+            "api_key_env",
+            "max_output_tokens",
+            "prompt_version",
+        },
+        context="llm",
+    )
+    try:
+        return LLMConfig(
+            enabled=_optional_bool_in_context(raw, "enabled", default=False, context="llm"),
+            provider=_optional_string(raw, "provider", context="llm") or "anthropic",
+            model=_optional_string(raw, "model", context="llm"),
+            base_url=_optional_string(raw, "base_url", context="llm"),
+            api_key_env=_optional_string(raw, "api_key_env", context="llm"),
+            max_output_tokens=_optional_int(
+                raw,
+                "max_output_tokens",
+                default=1024,
+                context="llm",
+            ),
+            prompt_version=_optional_string(raw, "prompt_version", context="llm"),
+        )
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _parse_graph_store(raw: Any, *, config_dir: Path) -> GraphStoreConfig:
@@ -472,12 +553,42 @@ def _optional_float(raw: Mapping[str, Any], key: str, *, default: float) -> floa
     return float(value)
 
 
+def _optional_float_in_context(
+    raw: Mapping[str, Any],
+    key: str,
+    *,
+    default: float,
+    context: str,
+) -> float:
+    if key not in raw:
+        return default
+    value = raw[key]
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise ConfigError(f"{context}.{key} must be a number.")
+    return float(value)
+
+
 def _optional_bool(raw: Mapping[str, Any], key: str, *, default: bool) -> bool:
     if key not in raw:
         return default
     value = raw[key]
     if not isinstance(value, bool):
         raise ConfigError(f"extractors.git.{key} must be a boolean.")
+    return value
+
+
+def _optional_bool_in_context(
+    raw: Mapping[str, Any],
+    key: str,
+    *,
+    default: bool,
+    context: str,
+) -> bool:
+    if key not in raw:
+        return default
+    value = raw[key]
+    if not isinstance(value, bool):
+        raise ConfigError(f"{context}.{key} must be a boolean.")
     return value
 
 
@@ -488,3 +599,12 @@ def _optional_int(raw: Mapping[str, Any], key: str, *, default: int, context: st
     if not isinstance(value, int) or isinstance(value, bool):
         raise ConfigError(f"{context}.{key} must be an integer.")
     return value
+
+
+def _optional_string(raw: Mapping[str, Any], key: str, *, context: str) -> str | None:
+    if key not in raw or raw[key] is None:
+        return None
+    value = raw[key]
+    if not isinstance(value, str):
+        raise ConfigError(f"{context}.{key} must be a string.")
+    return require_non_empty_text(value, field_name=f"{context}.{key}")

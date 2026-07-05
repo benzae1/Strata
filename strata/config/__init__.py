@@ -2,6 +2,7 @@
 
 from strata.config.loader import DEFAULT_CONFIG_YAML, ConfigError, load_config
 from strata.config.models import (
+    AgentLLMConfig,
     AgentsConfig,
     CapabilityConfig,
     DebtAgentConfig,
@@ -11,6 +12,7 @@ from strata.config.models import (
     GitExtractorConfig,
     GraphStoreConfig,
     IncidentSourceConfig,
+    LLMConfig,
     RepositoryConfig,
     ServiceConfig,
     ServiceOwnershipConfig,
@@ -20,6 +22,7 @@ from strata.config.models import (
 )
 
 __all__ = [
+    "AgentLLMConfig",
     "AgentsConfig",
     "CapabilityConfig",
     "ConfigError",
@@ -31,6 +34,7 @@ __all__ = [
     "GitExtractorConfig",
     "GraphStoreConfig",
     "IncidentSourceConfig",
+    "LLMConfig",
     "RepositoryConfig",
     "ServiceConfig",
     "ServiceOwnershipConfig",
