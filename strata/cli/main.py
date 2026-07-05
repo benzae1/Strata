@@ -7,7 +7,7 @@ from typing import Annotated
 
 import typer
 
-from strata.agents import OwnershipWeightedDebtAgent
+from strata.agents.runtime import run_named_agent, supported_agent_names
 from strata.config import DEFAULT_CONFIG_YAML, ConfigError, load_config
 from strata.core.findings import FindingReference
 from strata.graph import FindingProjector, IngestionService, LocalFindingStore
@@ -90,23 +90,36 @@ def run_agent_command(
             help="Path to the local findings store.",
         ),
     ] = DEFAULT_FINDINGS_STORE_PATH,
+    use_llm: Annotated[
+        bool | None,
+        typer.Option(
+            "--llm/--no-llm",
+            help="Override hybrid-agent LLM usage for this run.",
+        ),
+    ] = None,
 ) -> None:
     """Run a named analysis agent."""
 
-    if agent_name != OwnershipWeightedDebtAgent.name:
-        raise typer.BadParameter(f"Unsupported agent: {agent_name}", param_hint="agent-name")
+    if agent_name not in supported_agent_names():
+        supported = ", ".join(supported_agent_names())
+        raise typer.BadParameter(
+            f"Unsupported agent: {agent_name}. Supported agents: {supported}",
+            param_hint="agent-name",
+        )
 
     try:
         loaded_config = load_config(config)
         ingestion = IngestionService()
         summary = ingestion.ingest(config)
-    except ConfigError as exc:
+        findings = run_named_agent(
+            agent_name,
+            graph_store=ingestion.graph_store,
+            config=loaded_config,
+            use_llm=use_llm,
+        )
+    except (ConfigError, ValueError, RuntimeError) as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
 
-    findings = OwnershipWeightedDebtAgent().run(
-        graph_store=ingestion.graph_store,
-        config=loaded_config,
-    )
     ingestion.graph_store.apply_mutations(FindingProjector().project(list(findings)))
     LocalFindingStore(store_path).save_findings(findings)
 

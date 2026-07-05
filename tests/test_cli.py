@@ -181,6 +181,82 @@ extractors:
     assert stored_findings
 
 
+def test_cli_run_security_agent_offline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    repo_path = _create_security_fixture_repo(tmp_path)
+    config_path = tmp_path / "strata.yml"
+    config_path.write_text(
+        f"""
+system:
+  name: demo-security
+
+repositories:
+  - name: auth-service
+    path: {repo_path.as_posix()}
+    service: auth
+
+services:
+  - id: auth
+    name: Auth Service
+    owns:
+      team: identity
+    depends_on:
+      - vault-auth-secrets
+
+teams:
+  - id: identity
+    name: Identity Team
+
+capabilities: []
+incidents: []
+
+agents:
+  debt:
+    enabled: true
+    thresholds:
+      high_risk: 0.75
+      medium_risk: 0.5
+  security:
+    enabled: true
+    thresholds:
+      high_priority: 0.75
+      candidate: 0.45
+    llm:
+      enabled: true
+
+extractors:
+  git:
+    enabled: false
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(
+        app,
+        [
+            "run-agent",
+            "security",
+            "--config",
+            str(config_path),
+            "--store-path",
+            "findings.json",
+            "--no-llm",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert "Agent: security" in result.stdout
+    assert "Findings emitted:" in result.stdout
+    stored_findings = LocalFindingStore(Path("findings.json")).list_findings()
+    assert stored_findings
+    assert any(
+        item.value == "unverified"
+        for item in stored_findings[0].evidence
+        if item.evidence_type == "verification-status"
+    )
+
+
 def test_cli_findings_list_smoke() -> None:
     with runner.isolated_filesystem():
         store_path = Path("findings.json")
@@ -323,5 +399,33 @@ def _create_agent_fixture_repo(tmp_path: Path) -> Path:
             "GIT_COMMITTER_NAME": "Bob Example",
             "GIT_COMMITTER_EMAIL": "bob@example.com",
         },
+    )
+    return repo_path
+
+
+def _create_security_fixture_repo(tmp_path: Path) -> Path:
+    repo_path = tmp_path / "auth-service"
+    auth_dir = repo_path / "auth"
+    auth_dir.mkdir(parents=True)
+    (auth_dir / "permissions.py").write_text(
+        "\n".join(
+            [
+                "import pickle",
+                "",
+                "class BasePermission:",
+                "    pass",
+                "",
+                "class PermissionGuard(BasePermission):",
+                "    pass",
+                "",
+                "def load_policy(payload: bytes):",
+                "    return pickle.loads(payload)",
+                "",
+                "def check_permission(payload: bytes):",
+                "    return load_policy(payload)",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
     )
     return repo_path

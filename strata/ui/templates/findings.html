@@ -7,7 +7,7 @@
 <div class="card">
   <table>
     <thead>
-      <tr>
+      <tr class="finding-state-{% if provenance == 'llm-verified' %}verified{% else %}unverified{% endif %}">
         <th>Severity</th>
         <th>Title</th>
         <th>Confidence</th>
@@ -18,10 +18,17 @@
     </thead>
     <tbody>
       {% for f in findings %}
+      {% set provenance = finding_provenance(f) %}
+      {% set verification_status = finding_verification_status(f) %}
       <tr>
         <td><span class="badge badge-{{ f.severity }}">{{ f.severity }}</span></td>
         <td><a href="/ui/findings/{{ f.finding_id }}">{{ f.title }}</a></td>
-        <td>{{ "%.0f" | format(f.confidence * 100) }}%</td>
+        <td>
+          <div class="meta-badges">
+            <span>{{ "%.0f" | format(f.confidence * 100) }}%</span>
+            <span class="badge badge-{{ provenance }}">{{ provenance }}</span>
+          </div>
+        </td>
         <td class="muted">{{ f.affected_nodes | length }}</td>
         <td class="muted">{{ f.agent_name }}</td>
         <td class="mono dim">{{ f.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
@@ -31,6 +38,6 @@
   </table>
 </div>
 {% else %}
-<div class="empty-state">No findings. Run the debt agent to generate findings.</div>
+<div class="empty-state">No findings. Run a Strata agent to generate findings.</div>
 {% endif %}
 {% endblock %}

@@ -75,6 +75,8 @@ class FindingResponse(BaseModel):
     title: str
     severity: str
     confidence: float
+    provenance: str
+    verification_status: str | None = None
     affected_node_ids: list[str] = Field(default_factory=list)
     summary: str
     evidence: list[EvidenceItemResponse] = Field(default_factory=list)
@@ -105,10 +107,28 @@ class RunDebtAgentRequest(BaseModel):
 
     config_path: str
     findings_store_path: str = ".strata/findings.json"
+    use_llm: bool | None = None
 
 
 class RunDebtAgentResponse(BaseModel):
     """Serialized debt-agent run summary."""
+
+    agent_name: str
+    findings_emitted: int
+    findings_store_path: str
+    findings: list[FindingResponse] = Field(default_factory=list)
+
+
+class RunSecurityAgentRequest(BaseModel):
+    """Request payload for security-agent execution."""
+
+    config_path: str
+    findings_store_path: str = ".strata/findings.json"
+    use_llm: bool | None = None
+
+
+class RunSecurityAgentResponse(BaseModel):
+    """Serialized security-agent run summary."""
 
     agent_name: str
     findings_emitted: int

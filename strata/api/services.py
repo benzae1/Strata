@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from strata.agents import OwnershipWeightedDebtAgent
+from strata.agents.runtime import run_named_agent
 from strata.config import load_config
 from strata.core.findings import Finding
 from strata.graph import (
@@ -83,14 +83,50 @@ class ApiService:
         *,
         config_path: Path,
         findings_store_path: Path,
+        use_llm: bool | None = None,
     ) -> tuple[Finding, ...]:
         """Run the debt agent against a freshly ingested graph."""
 
+        return self._run_agent(
+            agent_name="debt",
+            config_path=config_path,
+            findings_store_path=findings_store_path,
+            use_llm=use_llm,
+        )
+
+    def run_security_agent(
+        self,
+        *,
+        config_path: Path,
+        findings_store_path: Path,
+        use_llm: bool | None = None,
+    ) -> tuple[Finding, ...]:
+        """Run the security agent against a freshly ingested graph."""
+
+        return self._run_agent(
+            agent_name="security",
+            config_path=config_path,
+            findings_store_path=findings_store_path,
+            use_llm=use_llm,
+        )
+
+    def _run_agent(
+        self,
+        *,
+        agent_name: str,
+        config_path: Path,
+        findings_store_path: Path,
+        use_llm: bool | None = None,
+    ) -> tuple[Finding, ...]:
+        """Run a named registered agent against a freshly ingested graph."""
+
         config = load_config(config_path)
         self.ingest(config_path)
-        findings = OwnershipWeightedDebtAgent().run(
+        findings = run_named_agent(
+            agent_name,
             graph_store=self.graph_store,
             config=config,
+            use_llm=use_llm,
         )
         self.graph_store.apply_mutations(FindingProjector().project(list(findings)))
         self.findings_store = LocalFindingStore(findings_store_path)
@@ -149,6 +185,8 @@ def serialize_finding(finding: Finding) -> dict[str, object]:
         "title": finding.title,
         "severity": finding.severity.value,
         "confidence": finding.confidence,
+        "provenance": finding_provenance(finding),
+        "verification_status": finding_verification_status(finding),
         "affected_node_ids": [node.node_id for node in finding.affected_nodes],
         "summary": finding.summary,
         "evidence": [
@@ -172,3 +210,23 @@ def serialize_finding(finding: Finding) -> dict[str, object]:
         ],
         "created_at": finding.created_at,
     }
+
+
+def finding_provenance(finding: Finding) -> str:
+    """Return the surfaced provenance kind for a finding."""
+
+    provenance_items = [
+        item.value for item in finding.evidence if item.evidence_type == "provenance"
+    ]
+    return provenance_items[-1] if provenance_items else "deterministic"
+
+
+def finding_verification_status(finding: Finding) -> str | None:
+    """Return the explicit verification status, when present."""
+
+    verification_items = [
+        item.value for item in finding.evidence if item.evidence_type == "verification-status"
+    ]
+    if not verification_items:
+        return None
+    return verification_items[-1]

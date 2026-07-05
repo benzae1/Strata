@@ -10,7 +10,12 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from strata.api.services import ApiService, MissingFindingError
+from strata.api.services import (
+    ApiService,
+    MissingFindingError,
+    finding_provenance,
+    finding_verification_status,
+)
 from strata.core.findings import Severity
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -41,7 +46,16 @@ def create_ui_router(get_service: Callable[[], ApiService]) -> APIRouter:
             api_service.list_findings(),
             key=lambda f: (_SEVERITY_ORDER.get(f.severity, 9), -f.confidence),
         )
-        return _render(request, "findings.html", {"findings": findings, "active": "findings"})
+        return _render(
+            request,
+            "findings.html",
+            {
+                "findings": findings,
+                "active": "findings",
+                "finding_provenance": finding_provenance,
+                "finding_verification_status": finding_verification_status,
+            },
+        )
 
     @router.get("/findings/{finding_id:path}", response_class=HTMLResponse)
     def finding_detail(
@@ -61,7 +75,12 @@ def create_ui_router(get_service: Callable[[], ApiService]) -> APIRouter:
         return _render(
             request,
             "finding_detail.html",
-            {"finding": finding, "active": "findings"},
+            {
+                "finding": finding,
+                "active": "findings",
+                "finding_provenance": finding_provenance,
+                "finding_verification_status": finding_verification_status,
+            },
         )
 
     @router.get("/graph", response_class=HTMLResponse)

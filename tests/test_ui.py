@@ -31,6 +31,25 @@ _EVIDENCE = EvidenceItem(
     value="42 commits in 90 days",
     source_node_id="file:billing-service:billing/payment_rules.py",
 )
+_PROVENANCE = EvidenceItem(
+    evidence_type="provenance",
+    label="Finding provenance",
+    value="llm-verified",
+    source_data="model=gpt-5-mini;prompt_version=2026-07-security-v1",
+)
+_REASONING = EvidenceItem(
+    evidence_type="verification-reasoning",
+    label="Verification reasoning",
+    value="lines 10-14",
+    source_node_id="file:billing-service:billing/payment_rules.py",
+    explanation="The supplied slice shows the risky path is reachable.",
+)
+_STATUS = EvidenceItem(
+    evidence_type="verification-status",
+    label="Verification status",
+    value="confirmed",
+    source_node_id="file:billing-service:billing/payment_rules.py",
+)
 
 _RECOMMENDATION = Recommendation(
     summary="Reduce complexity",
@@ -44,7 +63,19 @@ def _make_finding(
     title: str = "High-risk debt: payment_rules.py",
     severity: Severity = Severity.HIGH,
     confidence: float = 0.85,
+    include_llm_details: bool = False,
 ) -> Finding:
+    evidence = (_EVIDENCE,)
+    recommendations = (_RECOMMENDATION,)
+    if include_llm_details:
+        evidence = evidence + (_REASONING, _STATUS, _PROVENANCE)
+        recommendations = recommendations + (
+            Recommendation(
+                summary="Use a safer parser",
+                action="Replace pickle handling with JSON parsing.",
+                priority="high",
+            ),
+        )
     return Finding.create(
         agent_name="debt",
         title=title,
@@ -52,8 +83,8 @@ def _make_finding(
         confidence=confidence,
         affected_nodes=(_NODE_REF,),
         summary="payment_rules.py shows high churn and weak ownership.",
-        evidence=(_EVIDENCE,),
-        recommendations=(_RECOMMENDATION,),
+        evidence=evidence,
+        recommendations=recommendations,
         created_at=datetime(2026, 1, 15, 10, 30, tzinfo=UTC),
     )
 
@@ -111,6 +142,15 @@ def test_findings_list_links_to_detail() -> None:
     resp = client.get("/ui/")
 
     assert f"/ui/findings/{finding.finding_id}" in resp.text
+
+
+def test_findings_list_shows_provenance_badge() -> None:
+    finding = _make_finding(include_llm_details=True)
+    client = _client(_mock_service(findings=(finding,)))
+
+    resp = client.get("/ui/")
+
+    assert "llm-verified" in resp.text
 
 
 def test_findings_list_empty_state() -> None:
@@ -200,6 +240,21 @@ def test_finding_detail_shows_recommendations() -> None:
 
     assert "Reduce complexity" in resp.text
     assert "Break up payment_rules.py" in resp.text
+
+
+def test_finding_detail_shows_provenance_reasoning_and_fix() -> None:
+    finding = _make_finding(include_llm_details=True)
+    mock = _mock_service(findings=(finding,))
+    mock.get_finding.return_value = finding
+    client = _client(mock)
+
+    resp = client.get(f"/ui/findings/{finding.finding_id}")
+
+    assert "llm-verified" in resp.text
+    assert "Verified finding" in resp.text
+    assert "LLM Reasoning" in resp.text
+    assert "The supplied slice shows the risky path is reachable." in resp.text
+    assert "Replace pickle handling with JSON parsing." in resp.text
 
 
 def test_finding_detail_not_found_returns_404() -> None:

@@ -2,9 +2,12 @@
 
 Strata builds a multi-layer graph of a software system and runs agent-based analysis over it.
 
-The MVP includes one production-grade agent: an **Ownership-Weighted Technical Debt** scorer that
-combines code complexity, Git churn, ownership diffusion, test gaps, and incident history into
-explainable, ranked findings.
+The current agent set includes:
+
+- an **Ownership-Weighted Technical Debt** scorer that combines code complexity, Git churn,
+  ownership diffusion, test gaps, and incident history into explainable findings
+- a **Security Review Candidate** agent that surfaces suspicious code paths and can optionally
+  verify them with an LLM using bounded source slices
 
 ## Documentation
 
@@ -40,11 +43,16 @@ strata init
 strata ingest --config strata.yml
 ```
 
-### Run the debt agent
+### Run an agent
 
 ```bash
 strata run-agent debt --config strata.yml --store-path .strata/findings.json
+strata run-agent security --config strata.yml --store-path .strata/findings.json --no-llm
 ```
+
+Use `--llm` to force LLM use for a hybrid agent when the config is otherwise complete, or
+`--no-llm` to force deterministic-only behavior even if `strata.yml` enables LLM verification.
+Running fully offline is simply `--no-llm`, or omitting the `llm:` block entirely.
 
 ### Inspect findings
 
@@ -66,12 +74,18 @@ uvicorn strata.api.app:app --reload
 ```
 
 The API exposes `/health`, `/graph/stats`, `/findings`, `/findings/{id}`,
-`/nodes/{id}`, `/ingest`, and `/agents/debt/run`.
+`/nodes/{id}`, `/ingest`, `/agents/debt/run`, and `/agents/security/run`.
+
+Hybrid-agent run endpoints accept `use_llm: true | false | null`:
+
+- `true`: force LLM execution when the top-level `llm` config is complete
+- `false`: force deterministic-only execution
+- `null` or omitted: respect `strata.yml`
 
 ### Open the UI
 
 With the API running, visit `http://localhost:8000/ui/` to browse findings,
-evidence chains, and graph stats.
+evidence chains, provenance badges, confidence, and graph stats.
 
 ## Incident files
 

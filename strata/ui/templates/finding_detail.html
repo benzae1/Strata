@@ -1,17 +1,28 @@
 {% extends "base.html" %}
-{% block title %}{{ finding.title }} — Strata{% endblock %}
+{% block title %}{{ finding.title }} - Strata{% endblock %}
 {% block content %}
+{% set provenance = finding_provenance(finding) %}
+{% set verification_status = finding_verification_status(finding) %}
+{% set reasoning = finding.evidence | selectattr('evidence_type', 'equalto', 'verification-reasoning') | list %}
 <div class="finding-header">
   <div style="margin-bottom:10px;">
-    <a href="/ui/" class="dim" style="font-size:13px;">← Findings</a>
+    <a href="/ui/" class="dim" style="font-size:13px;">&larr; Findings</a>
   </div>
   <h1>{{ finding.title }}</h1>
   <div class="finding-meta">
     <span class="meta-item"><span class="badge badge-{{ finding.severity }}">{{ finding.severity }}</span></span>
+    <span class="meta-item"><span class="badge badge-{{ provenance }}">{{ provenance }}</span></span>
     <span class="meta-item">Confidence: <strong>{{ "%.0f" | format(finding.confidence * 100) }}%</strong></span>
     <span class="meta-item">Agent: <strong>{{ finding.agent_name }}</strong></span>
     <span class="meta-item mono dim">{{ finding.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
   </div>
+</div>
+
+<div class="status-panel {% if provenance == 'llm-verified' %}verified{% else %}unverified{% endif %}">
+  <strong>{% if provenance == 'llm-verified' %}Verified finding{% else %}Unverified finding{% endif %}</strong>
+  {% if verification_status %}
+  <span class="muted"> - {{ verification_status }}</span>
+  {% endif %}
 </div>
 
 <h2>Summary</h2>
@@ -42,6 +53,18 @@
   </div>
 </div>
 
+{% if reasoning %}
+<h2>LLM Reasoning</h2>
+<div class="card">
+  {% for item in reasoning %}
+  <div class="reasoning-item">
+    <div class="reasoning-lines">{{ item.source_node_id }} · {{ item.value }}</div>
+    <div class="reasoning-summary">{{ item.explanation }}</div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 <h2>Affected Nodes <span class="dim">({{ finding.affected_nodes | length }})</span></h2>
 <div class="card">
   <table>
@@ -63,7 +86,7 @@
 </div>
 
 {% if finding.recommendations %}
-<h2>Recommendations</h2>
+<h2>{% if provenance == 'llm-verified' %}Recommendations And Fix{% else %}Recommendations{% endif %}</h2>
 <div class="card">
   {% for rec in finding.recommendations %}
   <div class="rec-item">

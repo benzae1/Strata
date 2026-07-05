@@ -69,6 +69,8 @@ def test_findings_endpoints_return_structured_json(tmp_path: Path) -> None:
 
     assert list_response.status_code == 200
     assert list_response.json()[0]["finding_id"] == finding.finding_id
+    assert list_response.json()[0]["provenance"] == "llm-verified"
+    assert list_response.json()[0]["confidence"] == finding.confidence
     assert list_response.json()[0]["evidence"]
     assert show_response.status_code == 200
     assert show_response.json()["recommendations"]
@@ -139,6 +141,27 @@ def test_post_debt_agent_run_calls_existing_agent_service(tmp_path: Path) -> Non
     assert body["findings"][0]["evidence"]
 
 
+def test_post_security_agent_run_calls_existing_agent_service(tmp_path: Path) -> None:
+    config_path = _write_security_api_fixture_config(tmp_path)
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/agents/security/run",
+        json={
+            "config_path": str(config_path),
+            "findings_store_path": str(tmp_path / "findings.json"),
+            "use_llm": False,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["agent_name"] == "security"
+    assert body["findings_emitted"] >= 1
+    assert body["findings"][0]["provenance"] == "deterministic"
+    assert body["findings"][0]["verification_status"] == "unverified"
+
+
 def test_routes_delegate_to_service_methods_without_reimplementing_logic(tmp_path: Path) -> None:
     service = _SpyApiService(tmp_path)
     client = TestClient(create_app(service=service))
@@ -151,11 +174,21 @@ def test_routes_delegate_to_service_methods_without_reimplementing_logic(tmp_pat
             "findings_store_path": str(tmp_path / "findings.json"),
         },
     )
+    security_response = client.post(
+        "/agents/security/run",
+        json={
+            "config_path": str(tmp_path / "strata.yml"),
+            "findings_store_path": str(tmp_path / "security-findings.json"),
+            "use_llm": False,
+        },
+    )
 
     assert ingest_response.status_code == 200
     assert agent_response.status_code == 200
+    assert security_response.status_code == 200
     assert service.ingest_calls == 1
     assert service.run_agent_calls == 1
+    assert service.run_security_agent_calls == 1
 
 
 class _SpyApiService(ApiService):
@@ -166,6 +199,7 @@ class _SpyApiService(ApiService):
         )
         self.ingest_calls = 0
         self.run_agent_calls = 0
+        self.run_security_agent_calls = 0
 
     def ingest(self, config_path: Path):  # type: ignore[override]
         self.ingest_calls += 1
@@ -176,9 +210,20 @@ class _SpyApiService(ApiService):
         *,
         config_path: Path,
         findings_store_path: Path,
+        use_llm: bool | None = None,
     ) -> tuple[Finding, ...]:
         self.run_agent_calls += 1
         return (_sample_finding(),)
+
+    def run_security_agent(
+        self,
+        *,
+        config_path: Path,
+        findings_store_path: Path,
+        use_llm: bool | None = None,
+    ) -> tuple[Finding, ...]:
+        self.run_security_agent_calls += 1
+        return (_sample_security_finding(),)
 
 
 def _seeded_service(tmp_path: Path) -> ApiService:
@@ -239,12 +284,48 @@ def _sample_finding() -> Finding:
                 value="8 commits in 30 days",
                 source_node_id=file_node.node_id,
             ),
+            EvidenceItem(
+                evidence_type="provenance",
+                label="Finding provenance",
+                value="llm-verified",
+                source_data="model=gpt-5-mini;prompt_version=2026-07-security-v1",
+            ),
         ),
         recommendations=(
             Recommendation(
                 summary="Split payment rules logic",
                 action="Extract the retry path and add focused regression tests.",
                 priority="high",
+            ),
+        ),
+    )
+
+
+def _sample_security_finding() -> Finding:
+    file_node = GraphNodeReference(
+        node_id="file:auth-service:auth/permissions.py",
+        node_type="File",
+    )
+    return Finding.create(
+        agent_name="security",
+        title="Security review candidate: auth/permissions.py",
+        severity=Severity.LOW,
+        confidence=0.41,
+        affected_nodes=(file_node,),
+        summary="The auth permissions file is a deterministic review candidate.",
+        evidence=(
+            EvidenceItem(
+                evidence_type="verification-status",
+                label="Verification status",
+                value="unverified",
+                source_node_id=file_node.node_id,
+            ),
+        ),
+        recommendations=(
+            Recommendation(
+                summary="Review the candidate",
+                action="Inspect the permission flow manually.",
+                priority="medium",
             ),
         ),
     )
@@ -406,6 +487,81 @@ extractors:
     enabled: true
     churn_window_days: 30
     strict_paths: false
+""".strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    return config_path
+
+
+def _write_security_api_fixture_config(tmp_path: Path) -> Path:
+    repo_path = tmp_path / "auth-service"
+    auth_dir = repo_path / "auth"
+    auth_dir.mkdir(parents=True)
+    (auth_dir / "permissions.py").write_text(
+        "\n".join(
+            [
+                "import pickle",
+                "",
+                "class BasePermission:",
+                "    pass",
+                "",
+                "class PermissionGuard(BasePermission):",
+                "    pass",
+                "",
+                "def load_policy(payload: bytes):",
+                "    return pickle.loads(payload)",
+                "",
+                "def check_permission(payload: bytes):",
+                "    return load_policy(payload)",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    config_path = tmp_path / "security-strata.yml"
+    config_path.write_text(
+        f"""
+system:
+  name: demo-security
+
+repositories:
+  - name: auth-service
+    path: {repo_path.as_posix()}
+    service: auth
+
+services:
+  - id: auth
+    name: Auth Service
+    owns:
+      team: identity
+    depends_on:
+      - vault-auth-secrets
+
+teams:
+  - id: identity
+    name: Identity Team
+
+capabilities: []
+incidents: []
+
+agents:
+  debt:
+    enabled: true
+    thresholds:
+      high_risk: 0.75
+      medium_risk: 0.5
+  security:
+    enabled: true
+    thresholds:
+      high_priority: 0.75
+      candidate: 0.45
+    llm:
+      enabled: false
+
+extractors:
+  git:
+    enabled: false
 """.strip()
         + "\n",
         encoding="utf-8",
