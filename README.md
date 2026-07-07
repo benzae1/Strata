@@ -1,208 +1,226 @@
 # Strata
 
-Strata builds a multi-layer graph of a software system and runs agent-based analysis over it.
+Strata builds a multi-layer graph of a software system, then runs explainable
+agents over that graph.
 
-The current agent set includes:
+It is not just a code scanner. The graph connects code structure, Git history,
+service ownership, runtime dependencies, incidents, and business capabilities so
+analysis can explain why a risk matters and where the evidence came from.
 
-- an **Ownership-Weighted Technical Debt** scorer that combines code complexity, Git churn,
-  ownership diffusion, test gaps, and incident history into explainable findings
-- a **Security Review Candidate** agent that surfaces suspicious code paths and can optionally
-  verify them with an LLM using bounded source slices
+## Current Capabilities
 
-## Documentation
-
-| Doc | Contents |
-|---|---|
-| [docs/architecture.md](docs/architecture.md) | Pipeline, module boundaries, key invariants |
-| [docs/graph-schema.md](docs/graph-schema.md) | Node types, edge types, ID conventions, graph adapters |
-| [docs/config.md](docs/config.md) | Full `strata.yml` reference |
-| [docs/cli.md](docs/cli.md) | CLI commands, install flow, quickstart, and common workflows |
-| [docs/extractors.md](docs/extractors.md) | Extractor protocol, canonical events, how to add a new extractor |
-| [docs/agents.md](docs/agents.md) | Agent interface, debt scoring, how to add a new agent |
+- Ingest `strata.yml`, local repositories, Git history, Python code structure,
+  and JSON/CSV incident files into a property graph.
+- Run the **Ownership-Weighted Technical Debt** agent using transparent weighted
+  scoring across complexity, churn, ownership diffusion, test gaps, and incident
+  history.
+- Run the **Security Review Candidate** agent using deterministic security
+  signals, with optional LLM verification over bounded source slices.
+- Store findings in a communal JSON file so rerunning one agent preserves the
+  latest results from other agents.
+- Inspect graph stats and findings through the CLI, FastAPI API, or server-rendered
+  UI.
 
 ## Requirements
 
 - Python 3.11+
 
-## Local Development
+## Install
+
+For local development:
 
 ```bash
 python -m pip install -e ".[dev]"
 ```
 
-### Windows one-step install
+Optional LLM provider extras:
 
-If you're developing on Windows and want editable install plus PATH setup in one step,
-run this from `cmd.exe` at the repo root:
+```bash
+python -m pip install -e ".[llm-openai]"
+python -m pip install -e ".[llm-anthropic]"
+python -m pip install -e ".[llm]"
+```
+
+On Windows, the one-step installer performs a user-scoped editable install and
+adds the Python Scripts directory to `PATH`:
 
 ```cmd
 scripts\install-windows.cmd
-```
-
-To include extras:
-
-```cmd
-scripts\install-windows.cmd --extras llm-openai
 scripts\install-windows.cmd --extras dev,llm-openai
 ```
 
-This installs Strata with `pip install --user -e ...`, adds the user Scripts
-directory to your persistent PATH, and updates the current `cmd.exe` session too.
+## Quickstart
 
-## Usage
-
-### Create an example config
+Create and validate a starter config:
 
 ```bash
 strata init
-strata init --with-llm-local
-strata config template --output strata.yml
 strata config validate --config strata.yml
 ```
 
-### Run ingestion
+Run ingestion and all registered agents:
 
 ```bash
 strata ingest --config strata.yml
+strata run all --config strata.yml --store-path .strata/findings.json
 ```
 
-### Run an agent
+Inspect results:
 
 ```bash
-strata run-agent debt --config strata.yml --store-path .strata/findings.json
-strata run-agent security --config strata.yml --store-path .strata/findings.json --no-llm
-strata run debt --config strata.yml
-strata run security --config strata.yml --no-llm
-```
-
-Use `--llm` to force LLM use for a hybrid agent when the config is otherwise complete, or
-`--no-llm` to force deterministic-only behavior even if `strata.yml` enables LLM verification.
-Running fully offline is simply `--no-llm`, or omitting the `llm:` block entirely.
-
-When multiple agents write to the same findings store, Strata now keeps a communal
-store: rerunning one agent replaces only that agent's findings and preserves the
-latest results from every other agent already in the file.
-
-### Run all agents into one communal store
-
-```bash
-strata run-all-agents --config strata.yml --store-path .strata/findings.json
-strata run all --config strata.yml
-```
-
-This runs every registered agent and merges their latest findings into the same
-communal findings store used by the UI.
-
-### Inspect findings
-
-```bash
+strata graph stats --config strata.yml
 strata findings list --store-path .strata/findings.json
 strata findings show <finding-id> --store-path .strata/findings.json
 ```
 
-### Inspect graph stats
+Open the preloaded UI:
 
 ```bash
-strata graph stats
+strata ui --config strata.yml --findings-store-path .strata/findings.json --port 8765
 ```
 
-### Serve the API
+Then visit `http://127.0.0.1:8765/ui/`.
+
+## Common Commands
+
+| Task | Command |
+|---|---|
+| Plain-text CLI help | `strata help` |
+| Write config template | `strata config template --output strata.yml` |
+| Write local-LLM starter config | `strata init --with-llm-local` |
+| Run debt agent | `strata run debt --config strata.yml` |
+| Run security agent offline | `strata run security --config strata.yml --no-llm` |
+| Force LLM-assisted run | `strata run security --config strata.yml --llm` |
+| Run every registered agent | `strata run all --config strata.yml` |
+| Start API directly | `uvicorn strata.api.app:app --reload` |
+
+The legacy commands `strata run-agent <agent>` and `strata run-all-agents` are
+still available. The shorter `strata run ...` aliases are preferred for day-to-day
+use.
+
+## Configuration Shape
+
+A minimal Strata config declares the system, repositories, services, teams,
+capabilities, incident sources, and agent settings. Relative paths are resolved
+from the directory containing `strata.yml`.
+
+```yaml
+system:
+  name: demo-commerce
+
+repositories:
+  - name: billing-service
+    path: ./billing-service
+    service: billing
+
+services:
+  - id: billing
+    name: Billing Service
+    owns:
+      team: payments
+
+teams:
+  - id: payments
+    name: Payments Team
+
+capabilities:
+  - id: payments
+    name: Payments
+    implemented_by:
+      - billing
+
+incidents: []
+
+agents:
+  debt:
+    enabled: true
+    thresholds:
+      high_risk: 0.75
+      medium_risk: 0.5
+```
+
+See [docs/config.md](docs/config.md) for the full strict schema, defaults, LLM
+options, and graph-store configuration.
+
+## API And UI
+
+Run the API directly:
 
 ```bash
 uvicorn strata.api.app:app --reload
 ```
 
-The API exposes `/health`, `/graph/stats`, `/findings`, `/findings/{id}`,
-`/nodes/{id}`, `/ingest`, `/agents/debt/run`, and `/agents/security/run`.
+The direct API server starts with an empty in-memory service. Use `POST /ingest`
+and the agent run endpoints to populate it, or use `strata ui` to start a server
+that preloads a config and findings store.
 
-Hybrid-agent run endpoints accept `use_llm: true | false | null`:
+Main API routes:
 
-- `true`: force LLM execution when the top-level `llm` config is complete
-- `false`: force deterministic-only execution
-- `null` or omitted: respect `strata.yml`
+- `GET /health`
+- `GET /graph/stats`
+- `GET /findings`
+- `GET /findings/{id}`
+- `GET /nodes/{id}`
+- `GET /nodes/{id}/neighbors`
+- `POST /ingest`
+- `POST /agents/debt/run`
+- `POST /agents/security/run`
 
-### Open the UI
+Hybrid-agent run endpoints accept `use_llm: true | false | null`.
 
-With the API running, visit `http://localhost:8000/ui/` to browse findings,
-evidence chains, provenance badges, confidence, and graph stats.
+## Persistent Graph
 
-### Start the UI with preloaded data
-
-If you already have a `strata.yml` and findings JSON file, you can start the UI
-without manual API POST calls:
-
-```bash
-strata ui --config strata.yml --findings-store-path .strata/findings.json --port 8765
-strata-ui --config strata.yml --findings-store-path .strata/findings.json --port 8765
-```
-
-This ingests the config into the in-memory API service before startup and points
-the UI at the chosen findings store. If you use the default communal store path,
-the UI will show the latest saved findings from every agent that has been run
-into that file. Then open `http://127.0.0.1:8765/ui/`.
-
-### Windows PATH setup
-
-If you prefer the manual route, or want to verify where the installer wrote scripts:
-
-After installing Strata in editable mode:
-
-```bash
-python -m pip install -e .
-```
-
-find your Python scripts directory:
-
-```bash
-python -c "import sysconfig; print(sysconfig.get_path('scripts'))"
-```
-
-In `cmd.exe`, add that directory to the current session:
-
-```cmd
-set PATH=%PATH%;C:\Path\To\Python\Scripts
-```
-
-To persist it for future `cmd.exe` windows:
-
-```cmd
-setx PATH "%PATH%;C:\Path\To\Python\Scripts"
-```
-
-After reopening the terminal, both `strata` and `strata-ui` should be available.
-
-## Incident files
-
-Incident sources declared in `strata.yml` can be JSON or CSV files.
-Supported fields: `incident_id`, `title`, `severity`, `timestamp`, `status`,
-`linked_services`, `linked_repositories`, `linked_files`, `tags`, `summary`.
-
-## Persistent graph
-
-By default Strata uses an in-memory graph that resets on each run. To persist:
+By default Strata uses an in-memory graph for each process run. Use SQLite to
+persist graph data across commands:
 
 ```yaml
 graph_store:
   adapter: sqlite
-  path: ./strata.db
+  path: .strata/graph.db
 ```
 
-Or set `STRATA_GRAPH_ADAPTER=sqlite` and `STRATA_GRAPH_PATH=./strata.db`.
+Environment variables can override the file:
 
-## Tests
+```bash
+STRATA_GRAPH_ADAPTER=sqlite
+STRATA_GRAPH_PATH=.strata/graph.db
+```
+
+## Incident Files
+
+Incident sources declared in `strata.yml` can be JSON or CSV files. Supported
+fields are `incident_id`, `title`, `severity`, `timestamp`, `status`,
+`linked_services`, `linked_repositories`, `linked_files`, `tags`, and `summary`.
+Only `incident_id` and `title` are required.
+
+## Documentation
+
+| Doc | Contents |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Pipeline, module boundaries, invariants, ingestion orchestration |
+| [docs/graph-schema.md](docs/graph-schema.md) | Node types, edge types, deterministic IDs, graph adapters |
+| [docs/config.md](docs/config.md) | Complete `strata.yml` reference and validation behavior |
+| [docs/cli.md](docs/cli.md) | CLI install, quickstart, commands, LLM flags, troubleshooting |
+| [docs/extractors.md](docs/extractors.md) | Extractor protocol, canonical events, adding extractors |
+| [docs/agents.md](docs/agents.md) | Agent interface, built-in agents, scoring, LLM gating |
+| [docs/api-ui.md](docs/api-ui.md) | API routes, request bodies, UI startup modes |
+
+When changing public behavior, update the docs closest to that surface and run
+the checks below.
+
+## Development Checks
 
 ```bash
 pytest
-```
-
-## Linting
-
-```bash
 ruff check .
+mypy strata
 ```
 
-## Type checking
+Useful documentation accuracy checks:
 
 ```bash
-mypy strata
+pytest tests/test_docs_examples.py
+strata config template --output .strata/doc-check.yml --force
+strata config validate --config .strata/doc-check.yml
+strata help
 ```

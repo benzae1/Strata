@@ -38,6 +38,8 @@ CLI and API callers can override the gate:
 
 Fully offline usage means omitting the `llm:` block or forcing `--no-llm`.
 
+Supported registered agent names are currently `debt` and `security`.
+
 ## `GraphStore` query API
 
 ```python
@@ -109,6 +111,7 @@ risk_score =
 ```
 
 Default weights are `0.25`, `0.25`, `0.20`, `0.15`, and `0.15`.
+The debt agent is required by config and is always available to run.
 
 When enabled, its LLM phases can:
 
@@ -125,6 +128,9 @@ starts deterministically and emits low-confidence review candidates using:
 - churn on auth/crypto/permission-oriented paths
 - suspicious imports such as `pickle` or `subprocess`
 - security-flavored `INHERITS` relationships
+
+If `agents.security.enabled` is false or omitted, the security agent returns no
+findings even when invoked directly.
 
 When LLM verification is enabled, it uses bounded source slices from
 `SourceLocator` to classify each candidate as:

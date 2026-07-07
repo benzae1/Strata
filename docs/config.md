@@ -256,7 +256,7 @@ assistance.
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `enabled` | bool | no | `false` | Enables top-level LLM support |
-| `provider` | string | no | `anthropic` | One of the registered providers |
+| `provider` | string | no | `anthropic` | `anthropic`, `openai`, or `local` |
 | `model` | string | when enabled | none | Model name |
 | `base_url` | string | for `provider: local` | none | OpenAI-compatible base URL |
 | `api_key_env` | string | no | none | Environment variable name for API key lookup |
@@ -279,6 +279,9 @@ When `llm.enabled: true`:
 - `llm.model` is required
 - `llm.prompt_version` is required
 - `llm.base_url` is required if `provider: local`
+
+Default API key environment variables are `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+and `LOCAL_OPENAI_API_KEY`. Set `api_key_env` to use a different variable.
 
 ## `extractors.git`
 

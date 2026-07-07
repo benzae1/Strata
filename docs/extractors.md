@@ -1,7 +1,8 @@
 # Extractors
 
-An extractor reads a data source and emits a list of `CanonicalEvent` objects.
-Extractors must not write to the graph directly.
+An extractor reads a data source and emits `CanonicalEvent` objects. Extractors
+must not write to the graph directly; projectors own conversion from events to
+graph mutations.
 
 ## Protocol
 
@@ -19,26 +20,35 @@ class Extractor(Protocol):
 | Attribute | Type | Description |
 |---|---|---|
 | `config` | `StrataConfig` | Fully validated config loaded from `strata.yml` |
-| `observed_at` | `datetime` | Timestamp for this ingestion pass (UTC) |
+| `observed_at` | `datetime` | Timestamp for this ingestion pass, in UTC |
 | `source_name` | `str` | Default value for `CanonicalEvent.source_name` |
 
-## `CanonicalEvent` fields
+## Built-In Extractors
+
+| Extractor | Source | Main events |
+|---|---|---|
+| `ConfigExtractor` | `strata.yml` system, service, team, capability config | Repositories, services, teams, ownership, capabilities, dependencies |
+| `GitRepositoryExtractor` | Local Git history | Commits, authors, touched files, file churn |
+| `CodeStructureExtractor` | Local Python files | Files, modules, imports, functions, classes, calls, inheritance |
+| `IncidentMetadataExtractor` | JSON or CSV incident files | Incidents and incident links to services, repositories, and files |
+
+## `CanonicalEvent` Fields
 
 | Field | Type | Description |
 |---|---|---|
-| `event_type` | `str` | One of the standard event type strings (see below) |
+| `event_type` | `str` | One of the standard event type strings |
 | `source_name` | `str` | Which extractor or data source produced the event |
-| `subject_id` | `str` | The graph node this event describes, as a stable ID |
+| `subject_id` | `str` | Stable graph node ID this event describes |
 | `observed_at` | `datetime` | When the event was observed |
-| `attributes` | `dict[str, str]` | Additional properties; all values must be strings |
+| `attributes` | `dict[str, str]` | Additional properties; all keys and values must be strings |
 
-## Canonical event types
+## Canonical Event Types
 
-These are the event types that `ConfigEventProjector` understands. Use them for
-events your extractor emits. New events that need new projector handling require
-updating `ConfigEventProjector._project_nodes` / `._project_edges`.
+These are the event types that `ConfigEventProjector` currently understands.
+Use these for new extractor output when possible. New event types that should
+change the graph also need projector handling in `strata/graph/projectors.py`.
 
-### Node-producing events
+### Node-Producing Events
 
 | `event_type` | `subject_id` | Required `attributes` |
 |---|---|---|
@@ -55,40 +65,52 @@ updating `ConfigEventProjector._project_nodes` / `._project_edges`.
 | `ServiceDiscovered` | `service:<id>` | `name` |
 | `CapabilityDiscovered` | `capability:<id>` | `name` |
 | `IncidentDiscovered` | `incident:<id>` | `incident_id`, `title`, `severity`, `status`, `timestamp`, `summary`, `tags` |
+| `ServiceDependsOnResource` | `service:<id>` | `dependency_id` |
 
-### Edge-producing events
+`ServiceDependsOnResource` also upserts a `Resource` node for `dependency_id`.
+
+### Edge-Producing Events
 
 | `event_type` | `subject_id` | Required `attributes` | Edge created |
 |---|---|---|---|
-| `FileTouchedByCommit` | `file:<repo>:<path>` | `commit_id`, `repository_id`, `path` | `TOUCHED` commit→file |
-| `CommitAuthoredByEngineer` | `commit:<repo>:<sha>` | `engineer_id` | `AUTHORED` engineer→commit |
-| `EngineerAssignedToTeam` | `engineer:<email>` | `team_id` | `SUPPORTS` engineer→team |
-| `TeamOwnsService` | `service:<id>` | `team_id` | `OWNS` team→service |
-| `ServiceDependsOnResource` | `service:<id>` | `dependency_id` | `DEPENDS_ON` service→resource |
-| `ServiceImplementsCapability` | `service:<id>` | `capability_id` | `IMPLEMENTS` service→capability |
-| `RepositoryMappedToService` | `repo:<name>` | `service_id` | `IMPLEMENTS` repo→service |
-| `ImportDiscovered` | `module:<repo>:<path>` | `imported_module` | `IMPORTS` module→moduleref |
-| `IncidentRelatedToService` | `incident:<id>` | `service_id` | `RELATED_TO_INCIDENT` incident→service |
-| `IncidentRelatedToRepository` | `incident:<id>` | `repository_id` | `RELATED_TO_INCIDENT` incident→repo |
-| `IncidentRelatedToFile` | `incident:<id>` | `file_id` | `RELATED_TO_INCIDENT` incident→file |
+| `FileDiscovered` | `file:<repo>:<path>` | `repository_id` | `CONTAINS` repository -> file |
+| `ModuleDiscovered` | `module:<repo>:<path>` | `file_id` | `CONTAINS` file -> module |
+| `FunctionDiscovered` | `function:<repo>:<path>:<name>` | `module_id` | `CONTAINS` module -> function |
+| `ClassDiscovered` | `class:<repo>:<path>:<name>` | `module_id` | `CONTAINS` module -> class |
+| `CommitDiscovered` | `commit:<repo>:<sha>` | `repository_id` | `CONTAINS` repository -> commit |
+| `FileTouchedByCommit` | `file:<repo>:<path>` | `commit_id`, `repository_id`, `path` | `TOUCHED` commit -> file and `CONTAINS` repository -> file |
+| `CommitAuthoredByEngineer` | `commit:<repo>:<sha>` | `engineer_id` | `AUTHORED` engineer -> commit |
+| `EngineerAssignedToTeam` | `engineer:<email>` | `team_id` | `SUPPORTS` engineer -> team |
+| `TeamOwnsService` | `service:<id>` | `team_id` | `OWNS` team -> service |
+| `ServiceDependsOnResource` | `service:<id>` | `dependency_id` | `DEPENDS_ON` service -> resource |
+| `ServiceImplementsCapability` | `service:<id>` | `capability_id` | `IMPLEMENTS` service -> capability |
+| `RepositoryMappedToService` | `repo:<name>` | `service_id` | `IMPLEMENTS` repository -> service |
+| `ImportDiscovered` | `module:<repo>:<path>` | `imported_module` | `IMPORTS` module -> module reference |
+| `FunctionCallDiscovered` | `function:<repo>:<path>:<caller>` | `callee_function_id` | `CALLS` function -> function |
+| `ClassInheritanceDiscovered` | `class:<repo>:<path>:<class>` | `base_class_id` | `INHERITS` class -> class |
+| `IncidentRelatedToService` | `incident:<id>` | `service_id` | `RELATED_TO_INCIDENT` incident -> service |
+| `IncidentRelatedToRepository` | `incident:<id>` | `repository_id` | `RELATED_TO_INCIDENT` incident -> repository |
+| `IncidentRelatedToFile` | `incident:<id>` | `file_id` | `RELATED_TO_INCIDENT` incident -> file |
 
-## How to add a new extractor
+## How To Add A New Extractor
 
-**1. Create the extractor class** in `strata/extractors/`.
+### 1. Create the extractor class
+
+Place the class in `strata/extractors/`.
 
 ```python
-# strata/extractors/my_source.py
 from __future__ import annotations
+
 from strata.core.events import CanonicalEvent
 from strata.core.ids import service_id
 from strata.extractors.base import ExtractContext
+
 
 class MySourceExtractor:
     name = "my-source"
 
     def extract(self, context: ExtractContext) -> list[CanonicalEvent]:
         events: list[CanonicalEvent] = []
-        # … read from context.config, files, APIs …
         events.append(
             CanonicalEvent(
                 event_type="ServiceDiscovered",
@@ -101,40 +123,50 @@ class MySourceExtractor:
         return events
 ```
 
-**2. Export from `strata/extractors/__init__.py`.**
+### 2. Export the extractor
 
-**3. Register in `IngestionService`** (or pass via constructor injection):
+Export it from `strata/extractors/__init__.py` if it is part of the public
+extractor set.
+
+### 3. Register or inject it
+
+Register it in `IngestionService` for default ingestion:
 
 ```python
-# default extractors list in strata/graph/ingestion.py
 self._extractors = tuple(extractors or (
     ConfigExtractor(),
     GitRepositoryExtractor(),
     CodeStructureExtractor(),
     IncidentMetadataExtractor(),
-    MySourceExtractor(),   # ← add here
+    MySourceExtractor(),
 ))
 ```
 
-Or inject at call sites:
+Or inject it at a call site:
 
 ```python
 service = IngestionService(extractors=[ConfigExtractor(), MySourceExtractor()])
 ```
 
-**4. If your events need new projector handling**, add cases to
-`ConfigEventProjector._project_nodes` and/or `._project_edges` in
-`strata/graph/projectors.py`. See [graph-schema.md](graph-schema.md) for node
-and edge types.
+### 4. Add projector handling when needed
 
-**5. Write tests** covering:
-- The events your extractor emits for a known input
-- That the projected graph contains the expected nodes and edges
+If the extractor emits new event types that should mutate the graph, add cases to
+`ConfigEventProjector` in `strata/graph/projectors.py`. See
+[graph-schema.md](graph-schema.md) for node and edge vocabulary.
 
-## Compiling warnings
+### 5. Test the behavior
 
-If your extractor encounters non-fatal problems (e.g., a file that can't be
-parsed), accumulate them as strings and expose them via a `warnings` property:
+Write focused tests for:
+
+- Events emitted for a known input.
+- Required attributes on those events.
+- Projected graph nodes and edges.
+- Warnings for non-fatal source problems.
+
+## Warnings
+
+If an extractor encounters non-fatal problems, accumulate them as strings and
+expose them via a `warnings` property:
 
 ```python
 class MySourceExtractor:
@@ -149,14 +181,13 @@ class MySourceExtractor:
 
     def extract(self, context: ExtractContext) -> list[CanonicalEvent]:
         self._warnings.clear()
-        # …
         self._warnings.append("Could not parse X, skipping.")
-        return events
+        return []
 ```
 
-`IngestionService` collects `extractor.warnings` after each `extract()` call
-and includes them in `IngestionSummary.warnings`.
+`IngestionService` collects `extractor.warnings` after each `extract()` call and
+includes them in `IngestionSummary.warnings`.
 
-## Full compilable example
+## Full Compilable Example
 
 See [`strata/examples/example_extractor.py`](../strata/examples/example_extractor.py).
