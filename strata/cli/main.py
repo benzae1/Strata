@@ -11,7 +11,7 @@ import typer
 from strata.agents.runtime import supported_agent_names
 from strata.application.contracts import Runtime
 from strata.application.runtime import StrataRuntime
-from strata.config import DEFAULT_CONFIG_YAML, ConfigError, load_config
+from strata.config import ConfigError, DEFAULT_CONFIG_YAML, load_config
 from strata.core.findings import FindingReference
 from strata.graph import LocalFindingStore
 from strata.ui.serve import main as ui_serve_main
