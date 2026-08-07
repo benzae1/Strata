@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner as ClickCliRunner
 from typer.testing import CliRunner
 
 from strata.cli.main import app
@@ -17,6 +18,7 @@ from strata.core.references import GraphNodeReference
 from strata.graph import LocalFindingStore
 
 runner = CliRunner()
+filesystem_runner = ClickCliRunner()
 
 
 def _git_available() -> bool:
@@ -386,109 +388,142 @@ extractors:
     )
 
 
-def test_cli_run_agent_merges_findings_into_communal_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    with runner.isolated_filesystem():
+def test_cli_run_agent_merges_findings_into_communal_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with filesystem_runner.isolated_filesystem():
         store_path = Path("findings.json")
         LocalFindingStore(store_path).save_findings((_sample_security_finding(),))
 
-        class _FakeGraphStore:
-            def apply_mutations(self, _: list[Finding]) -> None:
-                return None
-
-        class _FakeIngestionService:
-            def __init__(self) -> None:
-                self.graph_store = _FakeGraphStore()
-
-            def ingest(self, config_path: Path):
+        class _FakeRuntime:
+            def run_agent(
+                self,
+                agent_name: str,
+                *,
+                config_path: Path,
+                findings_store_path: Path,
+                use_llm: bool | None = None,
+            ):
+                findings = (_sample_finding(),) if agent_name == "debt" else ()
+                LocalFindingStore(findings_store_path).save_agent_findings(
+                    agent_name,
+                    findings,
+                )
                 return type(
-                    "Summary",
+                    "Result",
                     (),
                     {
-                        "config_path": config_path,
-                        "project_name": "demo",
-                        "events_emitted": 1,
-                        "nodes_upserted": 1,
-                        "edges_upserted": 1,
-                        "warnings": (),
+                        "findings": findings,
+                        "status": type("Status", (), {"value": "completed"})(),
+                        "reason": None,
                     },
                 )()
 
-        class _FakeFindingProjector:
-            def project(self, findings: list[Finding]) -> list[Finding]:
-                return findings
-
-        monkeypatch.setattr("strata.cli.main.load_config", lambda _: object())
-        monkeypatch.setattr("strata.cli.main.IngestionService", _FakeIngestionService)
-        monkeypatch.setattr("strata.cli.main.FindingProjector", _FakeFindingProjector)
-        monkeypatch.setattr(
-            "strata.cli.main.run_named_agent",
-            lambda agent_name, **_: (_sample_finding(),) if agent_name == "debt" else (),
-        )
+        monkeypatch.setattr("strata.cli.main.StrataRuntime", _FakeRuntime)
 
         result = runner.invoke(
             app,
-            ["run-agent", "debt", "--config", "strata.yml", "--store-path", str(store_path)],
+            [
+                "run-agent",
+                "debt",
+                "--config",
+                "strata.yml",
+                "--store-path",
+                str(store_path),
+            ],
         )
 
         assert result.exit_code == 0
         stored_findings = LocalFindingStore(store_path).list_findings()
-        assert {finding.agent_name for finding in stored_findings} == {"debt", "security"}
+        assert {finding.agent_name for finding in stored_findings} == {
+            "debt",
+            "security",
+        }
 
 
-def test_cli_run_all_agents_writes_communal_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    with runner.isolated_filesystem():
+def test_cli_run_all_agents_writes_communal_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with filesystem_runner.isolated_filesystem():
         store_path = Path("findings.json")
 
-        class _FakeGraphStore:
-            pass
+        class _FakeRuntime:
+            def run_enabled_agents(
+                self,
+                *,
+                config_path: Path,
+                findings_store_path: Path,
+                use_llm: bool | None = None,
+            ):
+                debt_findings = (_sample_finding(),)
+                security_findings = (_sample_security_finding(),)
 
-        class _FakeIngestionService:
-            def __init__(self) -> None:
-                self.graph_store = _FakeGraphStore()
+                store = LocalFindingStore(findings_store_path)
+                store.save_agent_findings("debt", debt_findings)
+                store.save_agent_findings("security", security_findings)
 
-            def ingest(self, config_path: Path):
-                return type(
+                ingestion = type(
                     "Summary",
                     (),
+                    {"config_path": config_path},
+                )()
+
+                debt_result = type(
+                    "Result",
+                    (),
                     {
-                        "config_path": config_path,
-                        "project_name": "demo",
-                        "events_emitted": 1,
-                        "nodes_upserted": 1,
-                        "edges_upserted": 1,
-                        "warnings": (),
+                        "agent_name": "debt",
+                        "status": type("Status", (), {"value": "completed"})(),
+                        "findings": debt_findings,
+                        "reason": None,
                     },
                 )()
 
-        monkeypatch.setattr("strata.cli.main.load_config", lambda _: object())
-        monkeypatch.setattr("strata.cli.main.IngestionService", _FakeIngestionService)
-        monkeypatch.setattr(
-            "strata.cli.main.supported_agent_names",
-            lambda: ("debt", "security"),
-        )
-        monkeypatch.setattr(
-            "strata.cli.main.run_named_agent",
-            lambda agent_name, **_: (
-                (_sample_finding(),)
-                if agent_name == "debt"
-                else (_sample_security_finding(),)
-            ),
-        )
+                security_result = type(
+                    "Result",
+                    (),
+                    {
+                        "agent_name": "security",
+                        "status": type("Status", (), {"value": "completed"})(),
+                        "findings": security_findings,
+                        "reason": None,
+                    },
+                )()
+
+                return type(
+                    "Execution",
+                    (),
+                    {
+                        "ingestion": ingestion,
+                        "agent_results": (debt_result, security_result),
+                    },
+                )()
+
+        monkeypatch.setattr("strata.cli.main.StrataRuntime", _FakeRuntime)
 
         result = runner.invoke(
             app,
-            ["run-all-agents", "--config", "strata.yml", "--store-path", str(store_path)],
+            [
+                "run-all-agents",
+                "--config",
+                "strata.yml",
+                "--store-path",
+                str(store_path),
+            ],
         )
 
         assert result.exit_code == 0
-        assert "debt: 1 findings" in result.stdout
-        assert "security: 1 findings" in result.stdout
+        assert "debt: completed, 1 findings" in result.stdout
+        assert "security: completed, 1 findings" in result.stdout
         stored_findings = LocalFindingStore(store_path).list_findings()
-        assert {finding.agent_name for finding in stored_findings} == {"debt", "security"}
+        assert {finding.agent_name for finding in stored_findings} == {
+            "debt",
+            "security",
+        }
 
 
 def test_cli_findings_list_smoke() -> None:
-    with runner.isolated_filesystem():
+    with filesystem_runner.isolated_filesystem():
         store_path = Path("findings.json")
         LocalFindingStore(store_path).save_findings((_sample_finding(),))
         result = runner.invoke(
@@ -502,7 +537,7 @@ def test_cli_findings_list_smoke() -> None:
 
 
 def test_cli_findings_list_shows_agent_runs_even_when_zero_findings() -> None:
-    with runner.isolated_filesystem():
+    with filesystem_runner.isolated_filesystem():
         store_path = Path("findings.json")
         store = LocalFindingStore(store_path)
         store.save_agent_findings("security", ())
@@ -519,7 +554,7 @@ def test_cli_findings_list_shows_agent_runs_even_when_zero_findings() -> None:
 
 
 def test_cli_findings_show_smoke() -> None:
-    with runner.isolated_filesystem():
+    with filesystem_runner.isolated_filesystem():
         finding = _sample_finding()
         store_path = Path("findings.json")
         LocalFindingStore(store_path).save_findings((finding,))

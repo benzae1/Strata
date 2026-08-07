@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from strata.agents.runtime import run_named_agent
-from strata.config import load_config
+from strata.application.contracts import Runtime
+from strata.application.runtime import StrataRuntime
 from strata.core.findings import Finding
 from strata.graph import (
     AgentRunRecord,
-    FindingProjector,
-    IngestionService,
     IngestionSummary,
     InMemoryGraphStore,
     LocalFindingStore,
@@ -33,6 +32,7 @@ class ApiService:
 
     graph_store: InMemoryGraphStore
     findings_store: LocalFindingStore
+    runtime_factory: Callable[..., Runtime] = StrataRuntime
 
     def health(self) -> dict[str, str]:
         """Return a simple health status."""
@@ -80,7 +80,8 @@ class ApiService:
         """Run ingestion and replace the current in-memory graph snapshot."""
 
         new_store = InMemoryGraphStore()
-        summary = IngestionService(graph_store=new_store).ingest(config_path)
+        runtime = self.runtime_factory(graph_store=new_store)
+        summary = runtime.ingest(config_path)
         self.graph_store = new_store
         return summary
 
@@ -126,18 +127,18 @@ class ApiService:
     ) -> tuple[Finding, ...]:
         """Run a named registered agent against a freshly ingested graph."""
 
-        config = load_config(config_path)
-        self.ingest(config_path)
-        findings = run_named_agent(
+        new_store = InMemoryGraphStore()
+        runtime = self.runtime_factory(graph_store=new_store)
+        result = runtime.run_agent(
             agent_name,
-            graph_store=self.graph_store,
-            config=config,
+            config_path=config_path,
+            findings_store_path=findings_store_path,
             use_llm=use_llm,
         )
-        self.graph_store.apply_mutations(FindingProjector().project(list(findings)))
+
+        self.graph_store = new_store
         self.findings_store = LocalFindingStore(findings_store_path)
-        self.findings_store.save_agent_findings(agent_name, findings)
-        return findings
+        return result.findings
 
 
 def build_api_service() -> ApiService:

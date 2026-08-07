@@ -8,12 +8,16 @@ from typing import Annotated
 
 import typer
 
-from strata.agents.runtime import run_named_agent, supported_agent_names
+from strata.agents.runtime import supported_agent_names
+from strata.application.contracts import Runtime
+from strata.application.runtime import StrataRuntime
 from strata.config import DEFAULT_CONFIG_YAML, ConfigError, load_config
-from strata.core.findings import Finding, FindingReference
-from strata.graph import FindingProjector, IngestionService, LocalFindingStore
-from strata.graph.ingestion import IngestionSummary
+from strata.core.findings import FindingReference
+from strata.graph import LocalFindingStore
 from strata.ui.serve import main as ui_serve_main
+
+def _build_runtime() -> Runtime:
+    return StrataRuntime()
 
 app = typer.Typer(
     name="strata",
@@ -32,6 +36,8 @@ app.add_typer(findings_app, name="findings")
 app.add_typer(graph_app, name="graph")
 app.add_typer(config_app, name="config")
 app.add_typer(run_app, name="run")
+
+
 
 
 def _render_placeholder(message: str) -> None:
@@ -99,26 +105,6 @@ def _print_agent_run_summary(store: LocalFindingStore) -> list[str]:
             f"({record.updated_at.strftime('%Y-%m-%d %H:%M UTC')})"
         )
     return lines
-
-
-def _run_agent_with_ingestion(
-    *,
-    agent_name: str,
-    config: Path,
-    use_llm: bool | None,
-) -> tuple[IngestionSummary, IngestionService, tuple[Finding, ...]]:
-    """Load config, ingest the graph, and run one named agent."""
-
-    loaded_config = load_config(config)
-    ingestion = IngestionService()
-    summary = ingestion.ingest(config)
-    findings = run_named_agent(
-        agent_name,
-        graph_store=ingestion.graph_store,
-        config=loaded_config,
-        use_llm=use_llm,
-    )
-    return summary, ingestion, findings
 
 
 @app.command("init")
@@ -203,7 +189,7 @@ def ingest_command(
     """Run ingestion from configured data sources."""
 
     try:
-        summary = IngestionService().ingest(config)
+        summary = _build_runtime().ingest(config)
     except ConfigError as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
     lines = [
@@ -254,23 +240,28 @@ def run_agent_command(
         )
 
     try:
-        summary, ingestion, findings = _run_agent_with_ingestion(
-            agent_name=agent_name,
-            config=config,
+        result = StrataRuntime().run_agent(
+            agent_name,
+            config_path=config,
+            findings_store_path=store_path,
             use_llm=use_llm,
         )
     except (ConfigError, ValueError, RuntimeError) as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
 
-    ingestion.graph_store.apply_mutations(FindingProjector().project(list(findings)))
-    LocalFindingStore(store_path).save_agent_findings(agent_name, findings)
+    findings = result.findings
 
     lines = [
         f"Agent: {agent_name}",
-        f"Config: {summary.config_path}",
+        f"Status: {result.status.value}",
+        f"Config: {config.resolve()}",
         f"Findings emitted: {len(findings)}",
         f"Findings store: {store_path}",
     ]
+
+    if result.reason is not None:
+        lines.append(f"Reason: {result.reason}")
+
     for finding in findings[:5]:
         lines.append(
             f"- {finding.severity.value} | {finding.finding_id} | {finding.title}"
@@ -304,34 +295,31 @@ def run_all_agents_command(
 ) -> None:
     """Run every registered agent and merge their findings into one communal store."""
 
-    agent_names = supported_agent_names()
     try:
-        loaded_config = load_config(config)
-        ingestion = IngestionService()
-        summary = ingestion.ingest(config)
-        store = LocalFindingStore(store_path)
-        findings_by_agent: list[tuple[str, tuple[Finding, ...]]] = []
-        for agent_name in agent_names:
-            findings = run_named_agent(
-                agent_name,
-                graph_store=ingestion.graph_store,
-                config=loaded_config,
-                use_llm=use_llm,
-            )
-            findings_by_agent.append((agent_name, findings))
-            store.save_agent_findings(agent_name, findings)
+        execution = StrataRuntime().run_enabled_agents(
+            config_path=config,
+            findings_store_path=store_path,
+            use_llm=use_llm,
+        )
     except (ConfigError, ValueError, RuntimeError) as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
 
     lines = [
-        f"Config: {summary.config_path}",
-        f"Agents run: {', '.join(agent_names)}",
+        f"Config: {execution.ingestion.config_path}",
         f"Findings store: {store_path}",
     ]
+
     total_findings = 0
-    for agent_name, findings in findings_by_agent:
-        total_findings += len(findings)
-        lines.append(f"- {agent_name}: {len(findings)} findings")
+    for result in execution.agent_results:
+        total_findings += len(result.findings)
+        line = (
+            f"- {result.agent_name}: {result.status.value}, "
+            f"{len(result.findings)} findings"
+        )
+        if result.reason is not None:
+            line = f"{line} ({result.reason})"
+        lines.append(line)
+
     lines.append(f"Total findings emitted: {total_findings}")
     typer.echo("\n".join(lines))
 
@@ -604,7 +592,7 @@ def graph_stats_command(
     """Show graph statistics."""
 
     try:
-        summary = IngestionService().ingest(config)
+        summary = _build_runtime().ingest(config)
     except ConfigError as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
     stats = summary.graph_stats
