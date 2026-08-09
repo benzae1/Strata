@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 
 from strata.core.events import CanonicalEvent
 from strata.core.ids import class_id, file_id, function_id, module_id, repo_id
+from strata.diagnostics.models import Diagnostic, DiagnosticSeverity
 from strata.extractors.base import ExtractContext
 
 DEFAULT_IGNORED_DIRECTORIES = {
@@ -33,6 +34,7 @@ class CodeStructureExtractor:
 
     def __init__(self) -> None:
         self._warnings: tuple[str, ...] = ()
+        self._diagnostics: tuple[Diagnostic, ...] = ()
 
     @property
     def warnings(self) -> tuple[str, ...]:
@@ -40,15 +42,38 @@ class CodeStructureExtractor:
 
         return self._warnings
 
+    @property
+    def diagnostics(self) -> tuple[Diagnostic, ...]:
+        """Return structured diagnostics collected during the last extraction."""
+
+        return self._diagnostics
+
     def extract(self, context: ExtractContext) -> list[CanonicalEvent]:
         warnings: list[str] = []
+        diagnostics: list[Diagnostic] = []
         events: list[CanonicalEvent] = []
 
         for repository in context.config.repositories:
             repository_ref = repo_id(repository.name)
             repo_path = repository.path
             if not repo_path.is_dir():
-                warnings.append(f"Repository path does not exist for code scan: {repo_path}")
+                message = f"Repository path does not exist for code scan: {repo_path}"
+                warnings.append(message)
+                diagnostics.append(
+                    Diagnostic(
+                        code="extractor.code.repository_missing",
+                        severity=DiagnosticSeverity.WARNING,
+                        component=self.name,
+                        message=message,
+                        context={
+                            "repository": repository.name,
+                            "path": str(repo_path),
+                        },
+                        remediation=(
+                            "Verify the configured repository path exists and is accessible."
+                        ),
+                    )
+                )
                 continue
 
             for file_path in self._iter_repository_files(repo_path):
@@ -84,7 +109,8 @@ class CodeStructureExtractor:
                 if file_path.suffix != ".py":
                     continue
 
-                module_ref = module_id(repository.name, _python_module_path(relative_path))
+                module_ref = module_id(
+                    repository.name, _python_module_path(relative_path))
                 events.append(
                     CanonicalEvent(
                         event_type="ModuleDiscovered",
@@ -101,7 +127,26 @@ class CodeStructureExtractor:
                 try:
                     tree = ast.parse(file_path.read_text(encoding="utf-8"))
                 except SyntaxError as exc:
-                    warnings.append(f"Skipping unparsable Python file {file_path}: {exc.msg}")
+                    message = (
+                        f"Skipping unparsable Python file {file_path}: {exc.msg}"
+                    )
+                    warnings.append(message)
+                    diagnostics.append(
+                        Diagnostic(
+                            code="extractor.code.python_parse_failed",
+                            severity=DiagnosticSeverity.WARNING,
+                            component=self.name,
+                            message=message,
+                            context={
+                                "repository": repository.name,
+                                "path": relative_path,
+                                "error": exc.msg,
+                            },
+                            remediation=(
+                                "Fix the Python syntax error or exclude the file from extraction."
+                            ),
+                        )
+                    )
                     continue
 
                 events.extend(
@@ -117,6 +162,7 @@ class CodeStructureExtractor:
                 )
 
         self._warnings = tuple(warnings)
+        self._diagnostics = tuple(diagnostics)
         return sorted(
             events,
             key=lambda event: (
@@ -170,7 +216,8 @@ class CodeStructureExtractor:
 
         for class_name, function_name in _extract_symbol_names(tree):
             if class_name is not None:
-                class_ref = class_id(repository_name, relative_path, class_name)
+                class_ref = class_id(
+                    repository_name, relative_path, class_name)
                 events.append(
                     CanonicalEvent(
                         event_type="ClassDiscovered",
@@ -186,7 +233,8 @@ class CodeStructureExtractor:
                     )
                 )
             if function_name is not None:
-                function_ref = function_id(repository_name, relative_path, function_name)
+                function_ref = function_id(
+                    repository_name, relative_path, function_name)
                 events.append(
                     CanonicalEvent(
                         event_type="FunctionDiscovered",
@@ -199,12 +247,14 @@ class CodeStructureExtractor:
                             "module_id": module_ref,
                             "qualified_name": function_name,
                         },
-                        )
+                    )
                 )
 
         for caller_name, callee_name in _extract_function_calls(tree, symbols):
-            caller_ref = function_id(repository_name, relative_path, caller_name)
-            callee_ref = function_id(repository_name, relative_path, callee_name)
+            caller_ref = function_id(
+                repository_name, relative_path, caller_name)
+            callee_ref = function_id(
+                repository_name, relative_path, callee_name)
             events.append(
                 CanonicalEvent(
                     event_type="FunctionCallDiscovered",
@@ -334,13 +384,16 @@ class _SymbolIndex:
 
     def add_class(self, qualified_name: str) -> None:
         self.class_names.add(qualified_name)
-        self.classes_by_simple_name[_simple_name(qualified_name)].add(qualified_name)
+        self.classes_by_simple_name[_simple_name(
+            qualified_name)].add(qualified_name)
 
     def add_function(self, qualified_name: str, *, class_name: str | None) -> None:
         self.function_names.add(qualified_name)
-        self.functions_by_simple_name[_simple_name(qualified_name)].add(qualified_name)
+        self.functions_by_simple_name[_simple_name(
+            qualified_name)].add(qualified_name)
         if class_name is not None:
-            self.methods_by_class_name[class_name].add(_simple_name(qualified_name))
+            self.methods_by_class_name[class_name].add(
+                _simple_name(qualified_name))
 
 
 def _collect_symbol_index(tree: ast.AST) -> _SymbolIndex:
@@ -401,7 +454,8 @@ def _extract_function_calls(
                 )
                 if callee_name is not None:
                     relationships.add((current_function_name, callee_name))
-            visit(child, class_stack=class_stack, current_function_name=current_function_name)
+            visit(child, class_stack=class_stack,
+                  current_function_name=current_function_name)
 
     visit(tree, class_stack=(), current_function_name=None)
     return tuple(sorted(relationships))
@@ -450,7 +504,8 @@ def _resolve_called_function_name(
         return candidate if candidate in symbols.function_names else None
 
     if isinstance(node.value, ast.Name):
-        class_name = _resolve_unique_name(symbols.classes_by_simple_name, node.value.id)
+        class_name = _resolve_unique_name(
+            symbols.classes_by_simple_name, node.value.id)
         if class_name is None:
             return None
         candidate = f"{class_name}.{node.attr}"
@@ -464,7 +519,8 @@ def _resolve_class_name(node: ast.AST, symbols: _SymbolIndex) -> str | None:
         return _resolve_unique_name(symbols.classes_by_simple_name, node.id)
 
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-        parent_name = _resolve_unique_name(symbols.classes_by_simple_name, node.value.id)
+        parent_name = _resolve_unique_name(
+            symbols.classes_by_simple_name, node.value.id)
         if parent_name is None:
             return None
         candidate = f"{parent_name}.{node.attr}"

@@ -9,6 +9,7 @@ from typing import Protocol
 from strata.config.models import StrataConfig
 from strata.core._validation import require_non_empty_text
 from strata.core.events import CanonicalEvent
+from strata.diagnostics.models import Diagnostic
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,7 +17,8 @@ class ExtractContext:
     """Context shared by extractors during a single extraction pass."""
 
     config: StrataConfig
-    observed_at: datetime = field(default_factory=lambda: datetime.fromtimestamp(0, UTC))
+    observed_at: datetime = field(
+        default_factory=lambda: datetime.fromtimestamp(0, UTC))
     source_name: str = "config"
 
     def __post_init__(self) -> None:
@@ -36,7 +38,15 @@ class Extractor(Protocol):
         """Extract canonical events from the provided context."""
 
 
-class WarningCollectingExtractor(Extractor, Protocol):
+class DiagnosticCollectingExtractor(Extractor, Protocol):
+    """Extension for extractors that expose structured diagnostics."""
+
+    @property
+    def diagnostics(self) -> tuple[Diagnostic, ...]:
+        """Return structured diagnostics from the last extraction run."""
+
+
+class WarningCollectingExtractor(DiagnosticCollectingExtractor, Protocol):
     """Optional extension for extractors that accumulate warnings."""
 
     @property
