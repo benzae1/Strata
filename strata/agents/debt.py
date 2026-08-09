@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 
+from strata.agents.debt_context import _GraphDebtContext
 from strata.agents.debt_signals import (
     ChurnSignalInput,
     ComplexitySignalInput,
@@ -139,7 +140,8 @@ class OwnershipWeightedDebtAgent(HybridAgent):
     ) -> DebtFindingRecord | None:
         file_metrics = _collect_file_metrics(file_node, context)
         signals = _build_signal_set(file_metrics)
-        weighted = calculate_weighted_debt_score(signals, weights=config.agents.debt.weights)
+        weighted = calculate_weighted_debt_score(
+            signals, weights=config.agents.debt.weights)
         if weighted.score < config.agents.debt.thresholds.medium_risk:
             return None
 
@@ -280,64 +282,25 @@ class _FileDebtMetrics:
     is_critical_path: bool | None
 
 
-@dataclass(frozen=True, slots=True)
-class _GraphDebtContext:
-    nodes_by_id: dict[str, GraphNode]
-    edges_by_type: dict[str, tuple[GraphEdge, ...]]
-    incoming_edges_by_target: dict[str, tuple[GraphEdge, ...]]
-    outgoing_edges_by_source: dict[str, tuple[GraphEdge, ...]]
-
-    @classmethod
-    def from_store(cls, graph_store: GraphStore) -> _GraphDebtContext:
-        nodes = {node.node_id: node for node in graph_store.list_nodes()}
-        all_edges = tuple(graph_store.list_edges())
-        edges_by_type: dict[str, list[GraphEdge]] = {}
-        incoming: dict[str, list[GraphEdge]] = {}
-        outgoing: dict[str, list[GraphEdge]] = {}
-
-        for edge in all_edges:
-            edges_by_type.setdefault(edge.edge_type, []).append(edge)
-            incoming.setdefault(edge.target_id, []).append(edge)
-            outgoing.setdefault(edge.source_id, []).append(edge)
-
-        return cls(
-            nodes_by_id=nodes,
-            edges_by_type={
-                edge_type: tuple(sorted(edges, key=_edge_sort_key))
-                for edge_type, edges in edges_by_type.items()
-            },
-            incoming_edges_by_target={
-                node_id: tuple(sorted(edges, key=_edge_sort_key))
-                for node_id, edges in incoming.items()
-            },
-            outgoing_edges_by_source={
-                node_id: tuple(sorted(edges, key=_edge_sort_key))
-                for node_id, edges in outgoing.items()
-            },
-        )
-
-    def get_node(self, node_id: str) -> GraphNode | None:
-        return self.nodes_by_id.get(node_id)
-
-    def incoming(self, node_id: str, *, edge_type: str | None = None) -> tuple[GraphEdge, ...]:
-        edges = self.incoming_edges_by_target.get(node_id, ())
-        if edge_type is None:
-            return edges
-        return tuple(edge for edge in edges if edge.edge_type == edge_type)
-
-    def outgoing(self, node_id: str, *, edge_type: str | None = None) -> tuple[GraphEdge, ...]:
-        edges = self.outgoing_edges_by_source.get(node_id, ())
-        if edge_type is None:
-            return edges
-        return tuple(edge for edge in edges if edge.edge_type == edge_type)
+def _edge_sort_key(
+    edge: GraphEdge,
+) -> tuple[str, str, str, tuple[str, ...]]:
+    return (
+        edge.edge_type,
+        edge.source_id,
+        edge.target_id,
+        edge.key_parts,
+    )
 
 
 def _collect_file_metrics(file_node: GraphNode, context: _GraphDebtContext) -> _FileDebtMetrics:
     repository_id = file_node.properties.get("repository_id", "")
     repository_path = file_node.properties.get("path", file_node.node_id)
     line_count = _optional_int(file_node.properties.get("line_count"))
-    churn_commit_count = _optional_int(file_node.properties.get("churn_commit_count"))
-    churn_window_days = _optional_int(file_node.properties.get("churn_window_days"))
+    churn_commit_count = _optional_int(
+        file_node.properties.get("churn_commit_count"))
+    churn_window_days = _optional_int(
+        file_node.properties.get("churn_window_days"))
 
     module_ids = tuple(
         edge.target_id for edge in context.outgoing(file_node.node_id, edge_type="CONTAINS")
@@ -369,7 +332,8 @@ def _collect_file_metrics(file_node: GraphNode, context: _GraphDebtContext) -> _
     contributor_count = len(author_counter) if author_counter else None
     primary_owner_share = None
     if author_counter:
-        primary_owner_share = max(author_counter.values()) / sum(author_counter.values())
+        primary_owner_share = max(
+            author_counter.values()) / sum(author_counter.values())
 
     repository_test_files = [
         node
@@ -378,7 +342,8 @@ def _collect_file_metrics(file_node: GraphNode, context: _GraphDebtContext) -> _
         and node.properties.get("repository_id") == repository_id
         and _is_test_file(node)
     ]
-    direct_test_count, nearby_test_count = _count_related_tests(file_node, repository_test_files)
+    direct_test_count, nearby_test_count = _count_related_tests(
+        file_node, repository_test_files)
 
     service_id = _resolve_repository_service_id(repository_id, context)
     service_name = None
@@ -393,12 +358,14 @@ def _collect_file_metrics(file_node: GraphNode, context: _GraphDebtContext) -> _
         service_id=service_id,
         context=context,
     )
-    recent_incident_count = _count_recent_incidents(related_incident_ids, context)
+    recent_incident_count = _count_recent_incidents(
+        related_incident_ids, context)
     capability_count = _count_service_capabilities(service_id, context)
     dependent_service_count = _count_service_dependents(service_id, context)
     is_critical_path = None
     if capability_count is not None or recent_incident_count > 0:
-        is_critical_path = bool((capability_count or 0) > 0 or recent_incident_count > 0)
+        is_critical_path = bool((capability_count or 0)
+                                > 0 or recent_incident_count > 0)
 
     return _FileDebtMetrics(
         file_node=file_node,
@@ -426,7 +393,8 @@ def _collect_file_metrics(file_node: GraphNode, context: _GraphDebtContext) -> _
 
 def _build_signal_set(file_metrics: _FileDebtMetrics) -> DebtSignalSet:
     complexity_input = ComplexitySignalInput(
-        cyclomatic_complexity=float(file_metrics.function_count + file_metrics.class_count * 2),
+        cyclomatic_complexity=float(
+            file_metrics.function_count + file_metrics.class_count * 2),
         cognitive_complexity=float(
             file_metrics.function_count * 2
             + file_metrics.class_count * 3
@@ -462,7 +430,8 @@ def _build_signal_set(file_metrics: _FileDebtMetrics) -> DebtSignalSet:
         ownership_risk=calculate_ownership_risk_score(ownership_input),
         test_gap=calculate_test_gap_score(test_gap_input),
         incident=calculate_incident_correlation_score(incident_input),
-        system_importance=calculate_system_importance_score(system_importance_input),
+        system_importance=calculate_system_importance_score(
+            system_importance_input),
     )
 
 
@@ -478,7 +447,8 @@ def _build_finding(
 ) -> Finding:
     path_label = file_metrics.repository_path
     reasons = _finding_reasons(file_metrics, signals)
-    summary = f"{path_label} is {severity.value}-risk debt because " + ", ".join(reasons) + "."
+    summary = f"{path_label} is {severity.value}-risk debt because " + \
+        ", ".join(reasons) + "."
     recommendations = _build_recommendations(file_metrics, signals)
     evidence = _build_evidence(file_metrics, signals, weighted)
     return Finding.create(
@@ -755,16 +725,20 @@ def _validate_enrichment_payload(
     recommendation_count: int,
 ) -> _EnrichmentPayload:
     if not isinstance(payload, dict):
-        raise ValueError("Debt enrichment requires a structured object response.")
+        raise ValueError(
+            "Debt enrichment requires a structured object response.")
 
     summary = payload.get("summary")
     actions = payload.get("recommendation_actions")
     if not isinstance(summary, str) or not summary.strip():
-        raise ValueError("Debt enrichment response must include a non-empty summary.")
+        raise ValueError(
+            "Debt enrichment response must include a non-empty summary.")
     if not isinstance(actions, list) or len(actions) != recommendation_count:
-        raise ValueError("Debt enrichment response must rewrite every recommendation action.")
+        raise ValueError(
+            "Debt enrichment response must rewrite every recommendation action.")
     if not all(isinstance(action, str) and action.strip() for action in actions):
-        raise ValueError("Debt enrichment recommendation actions must be non-empty strings.")
+        raise ValueError(
+            "Debt enrichment recommendation actions must be non-empty strings.")
     return _EnrichmentPayload(
         summary=summary,
         recommendation_actions=tuple(actions),
@@ -777,7 +751,8 @@ def _build_generation_slice(
     context: _GraphDebtContext,
     max_findings: int,
 ) -> dict[str, object]:
-    selected_findings = deterministic[: max(1, min(len(deterministic), max_findings))]
+    selected_findings = deterministic[: max(
+        1, min(len(deterministic), max_findings))]
     allowed_node_ids: set[str] = set()
     file_findings: list[dict[str, object]] = []
     related_nodes: dict[str, dict[str, str]] = {}
@@ -853,7 +828,8 @@ def _collect_neighbor_node_ids(node_id: str, context: _GraphDebtContext) -> set[
             for service_edge in context.outgoing(edge.target_id):
                 neighbor_ids.add(service_edge.target_id)
 
-    commit_ids = [edge.source_id for edge in incoming_edges if edge.edge_type == "TOUCHED"]
+    commit_ids = [
+        edge.source_id for edge in incoming_edges if edge.edge_type == "TOUCHED"]
     for commit_id in commit_ids:
         for edge in context.incoming(commit_id, edge_type="AUTHORED"):
             neighbor_ids.add(edge.source_id)
@@ -965,12 +941,15 @@ def _validate_generated_findings_payload(
     max_findings: int,
 ) -> tuple[_GeneratedFindingPayload, ...]:
     if not isinstance(payload, dict):
-        raise ValueError("Generated debt findings require a structured object response.")
+        raise ValueError(
+            "Generated debt findings require a structured object response.")
     raw_findings = payload.get("findings")
     if not isinstance(raw_findings, list):
-        raise ValueError("Generated debt findings response must include a findings list.")
+        raise ValueError(
+            "Generated debt findings response must include a findings list.")
     if len(raw_findings) > max_findings:
-        raise ValueError("Generated debt findings response exceeded max_findings.")
+        raise ValueError(
+            "Generated debt findings response exceeded max_findings.")
 
     findings: list[_GeneratedFindingPayload] = []
     for raw_finding in raw_findings:
@@ -984,17 +963,21 @@ def _validate_generated_findings_payload(
         raw_evidence = raw_finding.get("evidence")
         raw_recommendations = raw_finding.get("recommendations")
         if not isinstance(title, str) or not title.strip():
-            raise ValueError("Generated finding titles must be non-empty strings.")
+            raise ValueError(
+                "Generated finding titles must be non-empty strings.")
         if not isinstance(severity, str):
             raise ValueError("Generated finding severity must be a string.")
         if not isinstance(confidence, int | float) or isinstance(confidence, bool):
             raise ValueError("Generated finding confidence must be numeric.")
         if not isinstance(affected_node_ids, list) or not affected_node_ids:
-            raise ValueError("Generated finding affected_node_ids must be a non-empty list.")
+            raise ValueError(
+                "Generated finding affected_node_ids must be a non-empty list.")
         if not all(isinstance(node_id, str) and node_id.strip() for node_id in affected_node_ids):
-            raise ValueError("Generated finding affected_node_ids must be non-empty strings.")
+            raise ValueError(
+                "Generated finding affected_node_ids must be non-empty strings.")
         if not isinstance(summary, str) or not summary.strip():
-            raise ValueError("Generated finding summaries must be non-empty strings.")
+            raise ValueError(
+                "Generated finding summaries must be non-empty strings.")
         findings.append(
             _GeneratedFindingPayload(
                 title=title,
@@ -1003,7 +986,8 @@ def _validate_generated_findings_payload(
                 affected_node_ids=tuple(affected_node_ids),
                 summary=summary,
                 evidence=_validate_generated_evidence(raw_evidence),
-                recommendations=_validate_generated_recommendations(raw_recommendations),
+                recommendations=_validate_generated_recommendations(
+                    raw_recommendations),
             )
         )
     return tuple(findings)
@@ -1022,15 +1006,22 @@ def _validate_generated_evidence(raw_evidence: object) -> tuple[_GeneratedEviden
         source_node_id = raw_item.get("source_node_id")
         explanation = raw_item.get("explanation")
         if not isinstance(evidence_type, str) or not evidence_type.strip():
-            raise ValueError("Generated evidence_type must be a non-empty string.")
+            raise ValueError(
+                "Generated evidence_type must be a non-empty string.")
         if not isinstance(label, str) or not label.strip():
-            raise ValueError("Generated evidence label must be a non-empty string.")
+            raise ValueError(
+                "Generated evidence label must be a non-empty string.")
         if not isinstance(value, str) or not value.strip():
-            raise ValueError("Generated evidence value must be a non-empty string.")
+            raise ValueError(
+                "Generated evidence value must be a non-empty string.")
         if not isinstance(source_node_id, str) or not source_node_id.strip():
-            raise ValueError("Generated evidence source_node_id must be a non-empty string.")
-        if explanation is not None and (not isinstance(explanation, str) or not explanation.strip()):
-            raise ValueError("Generated evidence explanation must be a non-empty string when set.")
+            raise ValueError(
+                "Generated evidence source_node_id must be a non-empty string.")
+        if explanation is not None and (
+            not isinstance(explanation, str) or not explanation.strip()
+        ):
+            raise ValueError(
+                "Generated evidence explanation must be a non-empty string when set.")
         evidence_items.append(
             _GeneratedEvidencePayload(
                 evidence_type=evidence_type,
@@ -1047,7 +1038,8 @@ def _validate_generated_recommendations(
     raw_recommendations: object,
 ) -> tuple[_GeneratedRecommendationPayload, ...]:
     if not isinstance(raw_recommendations, list) or not raw_recommendations:
-        raise ValueError("Generated findings must include at least one recommendation.")
+        raise ValueError(
+            "Generated findings must include at least one recommendation.")
     recommendations: list[_GeneratedRecommendationPayload] = []
     for raw_item in raw_recommendations:
         if not isinstance(raw_item, dict):
@@ -1056,11 +1048,14 @@ def _validate_generated_recommendations(
         action = raw_item.get("action")
         priority = raw_item.get("priority")
         if not isinstance(summary, str) or not summary.strip():
-            raise ValueError("Generated recommendation summary must be non-empty.")
+            raise ValueError(
+                "Generated recommendation summary must be non-empty.")
         if not isinstance(action, str) or not action.strip():
-            raise ValueError("Generated recommendation action must be non-empty.")
+            raise ValueError(
+                "Generated recommendation action must be non-empty.")
         if not isinstance(priority, str) or not priority.strip():
-            raise ValueError("Generated recommendation priority must be non-empty.")
+            raise ValueError(
+                "Generated recommendation priority must be non-empty.")
         recommendations.append(
             _GeneratedRecommendationPayload(
                 summary=summary,
@@ -1215,7 +1210,8 @@ def _finding_created_at(
         timestamp_value = incident_node.properties.get("timestamp")
         if timestamp_value is None:
             continue
-        candidate_timestamps.append(datetime.fromisoformat(timestamp_value.replace("Z", "+00:00")))
+        candidate_timestamps.append(datetime.fromisoformat(
+            timestamp_value.replace("Z", "+00:00")))
 
     for touched_edge in context.incoming(file_metrics.file_node.node_id, edge_type="TOUCHED"):
         commit_node = context.get_node(touched_edge.source_id)
@@ -1224,7 +1220,8 @@ def _finding_created_at(
         authored_at = commit_node.properties.get("authored_at")
         if authored_at is None:
             continue
-        candidate_timestamps.append(datetime.fromisoformat(authored_at.replace("Z", "+00:00")))
+        candidate_timestamps.append(datetime.fromisoformat(
+            authored_at.replace("Z", "+00:00")))
 
     if candidate_timestamps:
         return max(candidate_timestamps)
@@ -1303,7 +1300,8 @@ def _count_recent_incidents(
         timestamp_value = incident_node.properties.get("timestamp")
         if timestamp_value is None:
             continue
-        incident_timestamps.append(datetime.fromisoformat(timestamp_value.replace("Z", "+00:00")))
+        incident_timestamps.append(datetime.fromisoformat(
+            timestamp_value.replace("Z", "+00:00")))
     if not incident_timestamps:
         return 0
     newest = max(incident_timestamps)
@@ -1339,7 +1337,3 @@ def _optional_int(value: str | None) -> int | None:
     if value is None or value == "":
         return None
     return int(value)
-
-
-def _edge_sort_key(edge: GraphEdge) -> tuple[str, str, str, tuple[str, ...]]:
-    return (edge.edge_type, edge.source_id, edge.target_id, edge.key_parts)
