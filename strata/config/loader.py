@@ -34,6 +34,8 @@ from strata.config.models import (
 )
 from strata.config.system_parser import parse_system
 from strata.config.topology_parser import (
+    parse_capabilities,
+    parse_incidents,
     parse_repositories,
     parse_services,
     parse_teams,
@@ -251,22 +253,13 @@ def _parse_teams(
         raise ConfigError(str(exc)) from exc
 
 
-def _parse_capabilities(raw_items: list[Any]) -> tuple[CapabilityConfig, ...]:
-    capabilities: list[CapabilityConfig] = []
-    for index, raw_item in enumerate(raw_items):
-        context = f"capabilities[{index}]"
-        item = _require_mapping_value(raw_item, context=context)
-        _reject_unknown_keys(
-            item, {"id", "name", "implemented_by"}, context=context)
-        capabilities.append(
-            CapabilityConfig(
-                capability_id=_require_string(item, "id", context=context),
-                name=_require_string(item, "name", context=context),
-                implemented_by=_optional_string_list(
-                    item, "implemented_by", context=context),
-            )
-        )
-    return tuple(capabilities)
+def _parse_capabilities(
+    raw_items: list[Any],
+) -> tuple[CapabilityConfig, ...]:
+    try:
+        return parse_capabilities(raw_items)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _parse_incidents(
@@ -274,20 +267,13 @@ def _parse_incidents(
     *,
     config_dir: Path,
 ) -> tuple[IncidentSourceConfig, ...]:
-    incidents: list[IncidentSourceConfig] = []
-    for index, raw_item in enumerate(raw_items):
-        context = f"incidents[{index}]"
-        item = _require_mapping_value(raw_item, context=context)
-        _reject_unknown_keys(item, {"path"}, context=context)
-        incidents.append(
-            IncidentSourceConfig(
-                path=_resolve_relative_path(
-                    _require_string(item, "path", context=context),
-                    config_dir=config_dir,
-                )
-            )
+    try:
+        return parse_incidents(
+            raw_items,
+            config_dir=config_dir,
         )
-    return tuple(incidents)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:

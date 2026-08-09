@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from strata.config.models import (
+    CapabilityConfig,
+    IncidentSourceConfig,
     RepositoryConfig,
     ServiceConfig,
     ServiceOwnershipConfig,
@@ -145,6 +147,77 @@ def parse_teams(raw_items: list[Any]) -> tuple[TeamConfig, ...]:
         )
 
     return tuple(teams)
+
+
+def parse_capabilities(
+    raw_items: list[Any],
+) -> tuple[CapabilityConfig, ...]:
+    capabilities: list[CapabilityConfig] = []
+
+    for index, raw_item in enumerate(raw_items):
+        context = f"capabilities[{index}]"
+        item = _require_mapping_value(raw_item, context=context)
+
+        _reject_unknown_keys(
+            item,
+            {"id", "name", "implemented_by"},
+            context=context,
+        )
+
+        capabilities.append(
+            CapabilityConfig(
+                capability_id=_require_string(
+                    item,
+                    "id",
+                    context=context,
+                ),
+                name=_require_string(
+                    item,
+                    "name",
+                    context=context,
+                ),
+                implemented_by=_optional_string_list(
+                    item,
+                    "implemented_by",
+                    context=context,
+                ),
+            )
+        )
+
+    return tuple(capabilities)
+
+
+def parse_incidents(
+    raw_items: list[Any],
+    *,
+    config_dir: Path,
+) -> tuple[IncidentSourceConfig, ...]:
+    incidents: list[IncidentSourceConfig] = []
+
+    for index, raw_item in enumerate(raw_items):
+        context = f"incidents[{index}]"
+        item = _require_mapping_value(raw_item, context=context)
+
+        _reject_unknown_keys(
+            item,
+            {"path"},
+            context=context,
+        )
+
+        incidents.append(
+            IncidentSourceConfig(
+                path=_resolve_relative_path(
+                    _require_string(
+                        item,
+                        "path",
+                        context=context,
+                    ),
+                    config_dir=config_dir,
+                )
+            )
+        )
+
+    return tuple(incidents)
 
 
 def _reject_unknown_keys(
