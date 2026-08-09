@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from strata.agents.hybrid import HybridAgent, cap_confidence, enforce_grounding, provenance_evidence
+from strata.agents.security.context import _GraphSecurityContext
 from strata.agents.security.signals import (
     SecuritySignalSet,
     SignalScore,
@@ -15,9 +16,9 @@ from strata.agents.security.signals import (
 from strata.config.models import StrataConfig
 from strata.core.findings import EvidenceItem, Finding, Recommendation, Severity
 from strata.core.references import GraphNodeReference
-from strata.graph.models import GraphEdge, GraphNode
+from strata.graph.models import GraphNode
 from strata.graph.store import GraphStore
-from strata.llm.client import JSONValue, LLMClient, LLMRequest, LLMResponse
+from strata.llm.client import JSONValue, LLMClient, LLMRequest
 from strata.llm.source import SourceLocator, SourceSlice
 
 _SENSITIVE_RESOURCE_KEYWORDS = (
@@ -100,10 +101,12 @@ class DeterministicSecurityCandidateAgent(HybridAgent):
 
         context = _GraphSecurityContext.from_store(graph_store)
         candidates: list[_SecurityCandidateRecord] = []
-        file_nodes = sorted(graph_store.list_nodes(node_type="File"), key=lambda node: node.node_id)
+        file_nodes = sorted(graph_store.list_nodes(
+            node_type="File"), key=lambda node: node.node_id)
 
         for file_node in file_nodes:
-            record = _evaluate_file_candidate(file_node=file_node, context=context, config=config)
+            record = _evaluate_file_candidate(
+                file_node=file_node, context=context, config=config)
             if record is not None:
                 candidates.append(record)
 
@@ -225,60 +228,6 @@ class _VerificationResult:
     dismissal: SecurityCandidateDismissal | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class _GraphSecurityContext:
-    nodes_by_id: dict[str, GraphNode]
-    edges_by_type: dict[str, tuple[GraphEdge, ...]]
-    incoming_edges_by_target: dict[str, tuple[GraphEdge, ...]]
-    outgoing_edges_by_source: dict[str, tuple[GraphEdge, ...]]
-
-    @classmethod
-    def from_store(cls, graph_store: GraphStore) -> _GraphSecurityContext:
-        nodes = {node.node_id: node for node in graph_store.list_nodes()}
-        all_edges = tuple(graph_store.list_edges())
-        edges_by_type: dict[str, list[GraphEdge]] = {}
-        incoming: dict[str, list[GraphEdge]] = {}
-        outgoing: dict[str, list[GraphEdge]] = {}
-
-        for edge in all_edges:
-            edges_by_type.setdefault(edge.edge_type, []).append(edge)
-            incoming.setdefault(edge.target_id, []).append(edge)
-            outgoing.setdefault(edge.source_id, []).append(edge)
-
-        return cls(
-            nodes_by_id=nodes,
-            edges_by_type={
-                edge_type: tuple(sorted(edges, key=_edge_sort_key))
-                for edge_type, edges in edges_by_type.items()
-            },
-            incoming_edges_by_target={
-                node_id: tuple(sorted(edges, key=_edge_sort_key))
-                for node_id, edges in incoming.items()
-            },
-            outgoing_edges_by_source={
-                node_id: tuple(sorted(edges, key=_edge_sort_key))
-                for node_id, edges in outgoing.items()
-            },
-        )
-
-    def get_node(self, node_id: str) -> GraphNode | None:
-        return self.nodes_by_id.get(node_id)
-
-    def outgoing(self, node_id: str, edge_type: str) -> tuple[GraphEdge, ...]:
-        return tuple(
-            edge
-            for edge in self.outgoing_edges_by_source.get(node_id, ())
-            if edge.edge_type == edge_type
-        )
-
-    def incoming(self, node_id: str, edge_type: str) -> tuple[GraphEdge, ...]:
-        return tuple(
-            edge
-            for edge in self.incoming_edges_by_target.get(node_id, ())
-            if edge.edge_type == edge_type
-        )
-
-
 def _verify_candidate(
     candidate: Finding,
     *,
@@ -290,7 +239,8 @@ def _verify_candidate(
     prompt_version: str,
     confidence_cap: float,
 ) -> _VerificationResult:
-    source_slices = _collect_source_slices(candidate, graph_store=graph_store, locator=locator)
+    source_slices = _collect_source_slices(
+        candidate, graph_store=graph_store, locator=locator)
     if not source_slices:
         return _VerificationResult(retained=candidate)
 
@@ -309,7 +259,8 @@ def _verify_candidate(
 
     if payload.verdict == "dismissed":
         reason = payload.dismissal_reason or "The model dismissed the candidate without a reason."
-        cited_node_ids = tuple(reasoning.node_id for reasoning in payload.reasoning)
+        cited_node_ids = tuple(
+            reasoning.node_id for reasoning in payload.reasoning)
         return _VerificationResult(
             dismissal=SecurityCandidateDismissal(
                 finding_id=candidate.finding_id,
@@ -343,11 +294,14 @@ def _evaluate_file_candidate(
     if service is None:
         return None
 
-    dependency_signal, dependency_evidence = _sensitive_dependency_signal(service, context)
-    call_signal, call_evidence = _call_path_signal(file_node, service, dependency_signal, context)
+    dependency_signal, dependency_evidence = _sensitive_dependency_signal(
+        service, context)
+    call_signal, call_evidence = _call_path_signal(
+        file_node, service, dependency_signal, context)
     churn_signal, churn_evidence = _risky_change_signal(file_node)
     import_signal, import_evidence = _unsafe_import_signal(file_node, context)
-    inheritance_signal, inheritance_evidence = _risky_inheritance_signal(file_node, context)
+    inheritance_signal, inheritance_evidence = _risky_inheritance_signal(
+        file_node, context)
 
     signals = SecuritySignalSet(
         sensitive_dependency=dependency_signal,
@@ -452,7 +406,8 @@ def _apply_verification_payload(
         if severity == Severity.LOW:
             severity = Severity.MEDIUM
         raw_confidence = payload.confidence or _VERIFIED_CONFIDENCE_DEFAULT
-        confidence = cap_confidence(max(raw_confidence, _VERIFIED_CONFIDENCE_FLOOR), confidence_cap)
+        confidence = cap_confidence(
+            max(raw_confidence, _VERIFIED_CONFIDENCE_FLOOR), confidence_cap)
         verification_status = "confirmed"
         summary = (
             "The candidate was LLM-verified against the bounded source slice and appears "
@@ -462,7 +417,8 @@ def _apply_verification_payload(
         severity = Severity.LOW
         raw_confidence = payload.confidence or _UNCERTAIN_CONFIDENCE_CEILING
         confidence = cap_confidence(
-            min(max(raw_confidence, _UNCERTAIN_CONFIDENCE_FLOOR), _UNCERTAIN_CONFIDENCE_CEILING),
+            min(max(raw_confidence, _UNCERTAIN_CONFIDENCE_FLOOR),
+                _UNCERTAIN_CONFIDENCE_CEILING),
             confidence_cap,
         )
         verification_status = "uncertain"
@@ -621,11 +577,15 @@ def _build_verification_request(
 
 def _validate_verification_payload(payload: JSONValue | None) -> _VerificationPayload:
     if not isinstance(payload, dict):
-        raise ValueError("Security verification requires a structured object response.")
+        raise ValueError(
+            "Security verification requires a structured object response."
+        )
 
     verdict = payload.get("verdict")
     if verdict not in {"confirmed", "dismissed", "uncertain"}:
-        raise ValueError("Security verification verdict must be confirmed, dismissed, or uncertain.")
+        raise ValueError(
+            "Security verification verdict must be confirmed, dismissed, or uncertain."
+        )
 
     severity = None
     raw_severity = payload.get("severity")
@@ -633,29 +593,43 @@ def _validate_verification_payload(payload: JSONValue | None) -> _VerificationPa
         try:
             severity = Severity(str(raw_severity))
         except ValueError as exc:
-            raise ValueError("Security verification severity must be a supported severity.") from exc
+            raise ValueError(
+                "Security verification severity must be a supported severity."
+            ) from exc
 
     confidence = None
     raw_confidence = payload.get("confidence")
     if raw_confidence is not None:
         if not isinstance(raw_confidence, int | float):
-            raise ValueError("Security verification confidence must be numeric.")
+            raise ValueError(
+                "Security verification confidence must be numeric."
+            )
         confidence = float(raw_confidence)
 
     dismissal_reason = payload.get("dismissal_reason")
-    if dismissal_reason is not None and (not isinstance(dismissal_reason, str) or not dismissal_reason.strip()):
-        raise ValueError("Security verification dismissal_reason must be a non-empty string.")
+    if dismissal_reason is not None and (
+        not isinstance(dismissal_reason, str)
+        or not dismissal_reason.strip()
+    ):
+        raise ValueError(
+            "Security verification dismissal_reason must be a non-empty string."
+        )
 
     raw_fix = payload.get("fix")
     fix = None
     if raw_fix is not None:
         if not isinstance(raw_fix, dict):
-            raise ValueError("Security verification fix must be an object.")
+            raise ValueError(
+                "Security verification fix must be an object."
+            )
         summary = raw_fix.get("summary")
         action = raw_fix.get("action")
         priority = raw_fix.get("priority")
-        if not all(isinstance(value, str) and value.strip() for value in (summary, action, priority)):
-            raise ValueError("Security verification fix fields must be non-empty strings.")
+        if not all(isinstance(value, str) and value.strip() for value in (summary, action, priority)
+                   ):
+            raise ValueError(
+                "Security verification fix fields must be non-empty strings."
+            )
         fix = Recommendation(
             summary=summary,
             action=action,
@@ -664,23 +638,35 @@ def _validate_verification_payload(payload: JSONValue | None) -> _VerificationPa
 
     raw_reasoning = payload.get("reasoning")
     if not isinstance(raw_reasoning, list) or not raw_reasoning:
-        raise ValueError("Security verification reasoning must contain at least one citation.")
+        raise ValueError(
+            "Security verification reasoning must contain at least one citation."
+        )
     reasoning: list[_VerificationReasoning] = []
     for item in raw_reasoning:
         if not isinstance(item, dict):
-            raise ValueError("Security verification reasoning items must be objects.")
+            raise ValueError(
+                "Security verification reasoning items must be objects."
+            )
         node_id = item.get("node_id")
         start_line = item.get("start_line")
         end_line = item.get("end_line")
         summary = item.get("summary")
         if not isinstance(node_id, str) or not node_id.strip():
-            raise ValueError("Security verification reasoning.node_id must be a non-empty string.")
+            raise ValueError(
+                "Security verification reasoning.node_id must be a non-empty string."
+            )
         if not isinstance(start_line, int) or start_line <= 0:
-            raise ValueError("Security verification reasoning.start_line must be a positive integer.")
+            raise ValueError(
+                "Security verification reasoning.start_line must be a positive integer."
+            )
         if not isinstance(end_line, int) or end_line < start_line:
-            raise ValueError("Security verification reasoning.end_line must be >= start_line.")
+            raise ValueError(
+                "Security verification reasoning.end_line must be >= start_line."
+            )
         if not isinstance(summary, str) or not summary.strip():
-            raise ValueError("Security verification reasoning.summary must be non-empty.")
+            raise ValueError(
+                "Security verification reasoning.summary must be non-empty."
+            )
         reasoning.append(
             _VerificationReasoning(
                 node_id=node_id,
@@ -691,9 +677,13 @@ def _validate_verification_payload(payload: JSONValue | None) -> _VerificationPa
         )
 
     if verdict == "confirmed" and fix is None:
-        raise ValueError("Confirmed security verification requires a concrete fix recommendation.")
+        raise ValueError(
+            "Confirmed security verification requires a concrete fix recommendation."
+        )
     if verdict == "dismissed" and dismissal_reason is None:
-        raise ValueError("Dismissed security verification requires a dismissal_reason.")
+        raise ValueError(
+            "Dismissed security verification requires a dismissal_reason."
+        )
 
     return _VerificationPayload(
         verdict=verdict,
@@ -795,7 +785,8 @@ def _sensitive_dependency_signal(
             (),
         )
 
-    score = min(sum(len(matches) for _, matches in matched_resources) / 3.0, 1.0)
+    score = min(sum(len(matches)
+                for _, matches in matched_resources) / 3.0, 1.0)
     evidence = tuple(
         EvidenceItem(
             evidence_type="sensitive-dependency",
@@ -844,7 +835,8 @@ def _call_path_signal(
         EvidenceItem(
             evidence_type="call-path",
             label="Function on sensitive service call path",
-            value=function_node.properties.get("qualified_name", function_node.node_id),
+            value=function_node.properties.get(
+                "qualified_name", function_node.node_id),
             source_node_id=function_node.node_id,
             explanation=(
                 f"The file belongs to {service_node.properties.get('name', service_node.node_id)} "
@@ -871,7 +863,8 @@ def _risky_change_signal(file_node: GraphNode) -> tuple[SignalScore, tuple[Evide
     if churn_window is None:
         missing_fields.append("churn_window_days")
     if churn_count is not None and churn_window is not None and churn_window > 0:
-        churn_component = min((churn_count * (30.0 / churn_window)) / 10.0, 1.0)
+        churn_component = min(
+            (churn_count * (30.0 / churn_window)) / 10.0, 1.0)
 
     keyword_component = min(len(path_matches) / 2.0, 1.0)
     score = min((keyword_component * 0.6) + (churn_component * 0.4), 1.0)
@@ -909,14 +902,16 @@ def _unsafe_import_signal(
     for module_node in _contained_nodes(file_node.node_id, "Module", context):
         for edge in context.outgoing(module_node.node_id, "IMPORTS"):
             imported_module = edge.target_id.removeprefix("module-ref:")
-            matches = _keyword_matches(imported_module, _UNSAFE_IMPORT_KEYWORDS)
+            matches = _keyword_matches(
+                imported_module, _UNSAFE_IMPORT_KEYWORDS)
             if matches:
                 matched_modules.append((module_node, imported_module, matches))
 
     if not matched_modules:
         return SignalScore(score=0.0), ()
 
-    score = min(sum(len(matches) for _, _, matches in matched_modules) / 2.0, 1.0)
+    score = min(sum(len(matches)
+                for _, _, matches in matched_modules) / 2.0, 1.0)
     evidence = tuple(
         EvidenceItem(
             evidence_type="unsafe-import",
@@ -959,7 +954,8 @@ def _risky_inheritance_signal(
     if not matched_classes:
         return SignalScore(score=0.0), ()
 
-    score = min(sum(len(matches) for _, _, matches in matched_classes) / 2.0, 1.0)
+    score = min(sum(len(matches)
+                for _, _, matches in matched_classes) / 2.0, 1.0)
     evidence = tuple(
         EvidenceItem(
             evidence_type="risky-inheritance",
@@ -1051,7 +1047,3 @@ def _finding_created_at(file_node: GraphNode) -> datetime:
         except ValueError:
             pass
     return datetime(2026, 1, 1, tzinfo=UTC)
-
-
-def _edge_sort_key(edge: GraphEdge) -> tuple[str, str, tuple[str, ...]]:
-    return (edge.source_id, edge.target_id, edge.key_parts)
