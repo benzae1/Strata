@@ -28,12 +28,16 @@ from strata.config.models import (
     SecurityThresholdsConfig,
     SecurityWeightsConfig,
     ServiceConfig,
-    ServiceOwnershipConfig,
     StrataConfig,
     SystemConfig,
     TeamConfig,
 )
 from strata.config.system_parser import parse_system
+from strata.config.topology_parser import (
+    parse_repositories,
+    parse_services,
+    parse_teams,
+)
 from strata.core._validation import require_non_empty_text
 
 T = TypeVar("T")
@@ -220,64 +224,31 @@ def _parse_repositories(
     *,
     config_dir: Path,
 ) -> tuple[RepositoryConfig, ...]:
-    repositories: list[RepositoryConfig] = []
-    for index, raw_item in enumerate(raw_items):
-        context = f"repositories[{index}]"
-        item = _require_mapping_value(raw_item, context=context)
-        _reject_unknown_keys(
-            item, {"name", "path", "service"}, context=context)
-        repositories.append(
-            RepositoryConfig(
-                name=_require_string(item, "name", context=context),
-                path=_resolve_relative_path(
-                    _require_string(item, "path", context=context),
-                    config_dir=config_dir,
-                ),
-                service=_require_string(item, "service", context=context),
-            )
+    try:
+        return parse_repositories(
+            raw_items,
+            config_dir=config_dir,
         )
-    return tuple(repositories)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
-def _parse_services(raw_items: list[Any]) -> tuple[ServiceConfig, ...]:
-    services: list[ServiceConfig] = []
-    for index, raw_item in enumerate(raw_items):
-        context = f"services[{index}]"
-        item = _require_mapping_value(raw_item, context=context)
-        _reject_unknown_keys(
-            item, {"id", "name", "owns", "depends_on"}, context=context)
-        owns_mapping = _require_mapping(item, "owns", context=context)
-        _reject_unknown_keys(owns_mapping, {"team"}, context=f"{context}.owns")
-        services.append(
-            ServiceConfig(
-                service_id=_require_string(item, "id", context=context),
-                name=_require_string(item, "name", context=context),
-                owns=ServiceOwnershipConfig(
-                    team=_require_string(
-                        owns_mapping, "team", context=f"{context}.owns")
-                ),
-                depends_on=_optional_string_list(
-                    item, "depends_on", context=context),
-            )
-        )
-    return tuple(services)
+def _parse_services(
+    raw_items: list[Any],
+) -> tuple[ServiceConfig, ...]:
+    try:
+        return parse_services(raw_items)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
-def _parse_teams(raw_items: list[Any]) -> tuple[TeamConfig, ...]:
-    teams: list[TeamConfig] = []
-    for index, raw_item in enumerate(raw_items):
-        context = f"teams[{index}]"
-        item = _require_mapping_value(raw_item, context=context)
-        _reject_unknown_keys(item, {"id", "name", "members"}, context=context)
-        teams.append(
-            TeamConfig(
-                team_id=_require_string(item, "id", context=context),
-                name=_require_string(item, "name", context=context),
-                members=_optional_string_list(
-                    item, "members", context=context),
-            )
-        )
-    return tuple(teams)
+def _parse_teams(
+    raw_items: list[Any],
+) -> tuple[TeamConfig, ...]:
+    try:
+        return parse_teams(raw_items)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _parse_capabilities(raw_items: list[Any]) -> tuple[CapabilityConfig, ...]:
