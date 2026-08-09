@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 
 from strata.agents.debt_context import _GraphDebtContext
+from strata.agents.debt_metrics import (
+    _collect_file_metrics,
+    _FileDebtMetrics,
+    _is_test_file,
+)
 from strata.agents.debt_signals import (
     ChurnSignalInput,
     ComplexitySignalInput,
@@ -258,30 +262,6 @@ class OwnershipWeightedDebtAgent(HybridAgent):
         return tuple(generated_findings)
 
 
-@dataclass(frozen=True, slots=True)
-class _FileDebtMetrics:
-    file_node: GraphNode
-    repository_id: str
-    repository_path: str
-    service_id: str | None
-    service_name: str | None
-    line_count: int | None
-    function_count: int
-    class_count: int
-    import_count: int
-    churn_commit_count: int | None
-    churn_window_days: int | None
-    contributor_count: int | None
-    primary_owner_share: float | None
-    direct_test_count: int
-    nearby_test_count: int
-    related_incident_ids: tuple[str, ...]
-    recent_incident_count: int
-    capability_count: int | None
-    dependent_service_count: int | None
-    is_critical_path: bool | None
-
-
 def _edge_sort_key(
     edge: GraphEdge,
 ) -> tuple[str, str, str, tuple[str, ...]]:
@@ -290,104 +270,6 @@ def _edge_sort_key(
         edge.source_id,
         edge.target_id,
         edge.key_parts,
-    )
-
-
-def _collect_file_metrics(file_node: GraphNode, context: _GraphDebtContext) -> _FileDebtMetrics:
-    repository_id = file_node.properties.get("repository_id", "")
-    repository_path = file_node.properties.get("path", file_node.node_id)
-    line_count = _optional_int(file_node.properties.get("line_count"))
-    churn_commit_count = _optional_int(
-        file_node.properties.get("churn_commit_count"))
-    churn_window_days = _optional_int(
-        file_node.properties.get("churn_window_days"))
-
-    module_ids = tuple(
-        edge.target_id for edge in context.outgoing(file_node.node_id, edge_type="CONTAINS")
-        if (target := context.get_node(edge.target_id)) is not None and target.node_type == "Module"
-    )
-    function_count = 0
-    class_count = 0
-    import_count = 0
-    for module_id in module_ids:
-        for edge in context.outgoing(module_id):
-            if edge.edge_type == "CONTAINS":
-                target_node = context.get_node(edge.target_id)
-                if target_node is None:
-                    continue
-                if target_node.node_type == "Function":
-                    function_count += 1
-                if target_node.node_type == "Class":
-                    class_count += 1
-            if edge.edge_type == "IMPORTS":
-                import_count += 1
-
-    touched_commits = tuple(
-        edge.source_id for edge in context.incoming(file_node.node_id, edge_type="TOUCHED")
-    )
-    author_counter: Counter[str] = Counter()
-    for commit_id in touched_commits:
-        for authored_edge in context.incoming(commit_id, edge_type="AUTHORED"):
-            author_counter[authored_edge.source_id] += 1
-    contributor_count = len(author_counter) if author_counter else None
-    primary_owner_share = None
-    if author_counter:
-        primary_owner_share = max(
-            author_counter.values()) / sum(author_counter.values())
-
-    repository_test_files = [
-        node
-        for node in context.nodes_by_id.values()
-        if node.node_type == "File"
-        and node.properties.get("repository_id") == repository_id
-        and _is_test_file(node)
-    ]
-    direct_test_count, nearby_test_count = _count_related_tests(
-        file_node, repository_test_files)
-
-    service_id = _resolve_repository_service_id(repository_id, context)
-    service_name = None
-    if service_id is not None:
-        service_node = context.get_node(service_id)
-        if service_node is not None:
-            service_name = service_node.properties.get("name")
-
-    related_incident_ids = _collect_related_incidents(
-        file_node=file_node,
-        repository_id=repository_id,
-        service_id=service_id,
-        context=context,
-    )
-    recent_incident_count = _count_recent_incidents(
-        related_incident_ids, context)
-    capability_count = _count_service_capabilities(service_id, context)
-    dependent_service_count = _count_service_dependents(service_id, context)
-    is_critical_path = None
-    if capability_count is not None or recent_incident_count > 0:
-        is_critical_path = bool((capability_count or 0)
-                                > 0 or recent_incident_count > 0)
-
-    return _FileDebtMetrics(
-        file_node=file_node,
-        repository_id=repository_id,
-        repository_path=repository_path,
-        service_id=service_id,
-        service_name=service_name,
-        line_count=line_count,
-        function_count=function_count,
-        class_count=class_count,
-        import_count=import_count,
-        churn_commit_count=churn_commit_count,
-        churn_window_days=churn_window_days,
-        contributor_count=contributor_count,
-        primary_owner_share=primary_owner_share,
-        direct_test_count=direct_test_count,
-        nearby_test_count=nearby_test_count,
-        related_incident_ids=related_incident_ids,
-        recent_incident_count=recent_incident_count,
-        capability_count=capability_count,
-        dependent_service_count=dependent_service_count,
-        is_critical_path=is_critical_path,
     )
 
 
@@ -1226,17 +1108,6 @@ def _finding_created_at(
     if candidate_timestamps:
         return max(candidate_timestamps)
     return datetime.fromtimestamp(0, UTC)
-
-
-def _is_test_file(file_node: GraphNode) -> bool:
-    path = file_node.properties.get("path", "").lower()
-    name = PurePosixPath(path).name
-    return (
-        "/tests/" in f"/{path}/"
-        or name.startswith("test_")
-        or name.endswith("_test.py")
-        or name.endswith("_spec.py")
-    )
 
 
 def _resolve_repository_service_id(
