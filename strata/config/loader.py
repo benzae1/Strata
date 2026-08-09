@@ -11,12 +11,15 @@ from typing import Any, TypeVar
 import yaml
 
 from strata.config.agent_parser import parse_agents
+from strata.config.infrastructure_parser import (
+    parse_extractors,
+    parse_graph_store,
+)
 from strata.config.llm_parser import parse_llm, parse_llm_cache
 from strata.config.models import (
     AgentsConfig,
     CapabilityConfig,
     ExtractorsConfig,
-    GitExtractorConfig,
     GraphStoreConfig,
     IncidentSourceConfig,
     LLMCacheConfig,
@@ -306,50 +309,27 @@ def _parse_llm_cache(
         raise ConfigError(str(exc)) from exc
 
 
-def _parse_graph_store(raw: Any, *, config_dir: Path) -> GraphStoreConfig:
-    if not isinstance(raw, Mapping):
-        raise ConfigError("graph_store must be a mapping if provided.")
-    _reject_unknown_keys(raw, {"adapter", "path"}, context="graph_store")
-    adapter = raw.get("adapter", "memory")
-    if not isinstance(adapter, str):
-        raise ConfigError("graph_store.adapter must be a string.")
-    raw_path = raw.get("path")
-    resolved: Path | None = None
-    if raw_path is not None:
-        if not isinstance(raw_path, str):
-            raise ConfigError("graph_store.path must be a string.")
-        resolved = _resolve_relative_path(raw_path, config_dir=config_dir)
+def _parse_graph_store(
+    raw: Any,
+    *,
+    config_dir: Path,
+) -> GraphStoreConfig:
     try:
-        return GraphStoreConfig(adapter=adapter, path=resolved)
+        return parse_graph_store(
+            raw,
+            config_dir=config_dir,
+        )
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
 
 
-def _parse_extractors(raw: Any) -> ExtractorsConfig:
-    if not isinstance(raw, Mapping):
-        raise ConfigError("extractors must be a mapping if provided.")
-    _reject_unknown_keys(raw, {"git"}, context="extractors")
-    git_mapping = raw.get("git", {})
-    if not isinstance(git_mapping, Mapping):
-        raise ConfigError("extractors.git must be a mapping if provided.")
-    _reject_unknown_keys(
-        git_mapping,
-        {"enabled", "churn_window_days", "strict_paths"},
-        context="extractors.git",
-    )
-    return ExtractorsConfig(
-        git=GitExtractorConfig(
-            enabled=_optional_bool(git_mapping, "enabled", default=True),
-            churn_window_days=_optional_int(
-                git_mapping,
-                "churn_window_days",
-                default=90,
-                context="extractors.git",
-            ),
-            strict_paths=_optional_bool(
-                git_mapping, "strict_paths", default=False),
-        )
-    )
+def _parse_extractors(
+    raw: Any,
+) -> ExtractorsConfig:
+    try:
+        return parse_extractors(raw)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _validate_unique_ids(
