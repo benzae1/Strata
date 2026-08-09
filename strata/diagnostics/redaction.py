@@ -26,8 +26,11 @@ _SENSITIVE_SUFFIXES = (
     "_api_key",
     "_password",
     "_secret",
-    "_access_token",
-    "_refresh_token",
+    "_token",
+    "_prompt",
+    "_source_content",
+    "_source_slice",
+    "_source_text",
 )
 
 
