@@ -33,6 +33,7 @@ from strata.config.models import (
     SystemConfig,
     TeamConfig,
 )
+from strata.config.system_parser import parse_system
 from strata.core._validation import require_non_empty_text
 
 T = TypeVar("T")
@@ -115,7 +116,8 @@ def load_config(config_path: Path) -> StrataConfig:
     try:
         raw_data = yaml.safe_load(resolved_path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
-        raise ConfigError(f"Failed to parse YAML in {resolved_path}: {exc}") from exc
+        raise ConfigError(
+            f"Failed to parse YAML in {resolved_path}: {exc}") from exc
 
     if not isinstance(raw_data, Mapping):
         raise ConfigError("Config root must be a mapping.")
@@ -150,17 +152,21 @@ def load_config(config_path: Path) -> StrataConfig:
         config_dir=resolved_path.parent,
     )
     llm = _parse_llm(raw_data.get("llm", {}), config_dir=resolved_path.parent)
-    agents = _parse_agents(_require_mapping(raw_data, "agents", context="root"))
+    agents = _parse_agents(_require_mapping(
+        raw_data, "agents", context="root"))
     extractors = _parse_extractors(raw_data.get("extractors", {}))
     graph_store = _parse_graph_store(
         raw_data.get("graph_store", {}),
         config_dir=resolved_path.parent,
     )
 
-    _validate_unique_ids(repositories, lambda item: item.name, "repositories[].name")
-    _validate_unique_ids(services, lambda item: item.service_id, "services[].id")
+    _validate_unique_ids(
+        repositories, lambda item: item.name, "repositories[].name")
+    _validate_unique_ids(
+        services, lambda item: item.service_id, "services[].id")
     _validate_unique_ids(teams, lambda item: item.team_id, "teams[].id")
-    _validate_unique_ids(capabilities, lambda item: item.capability_id, "capabilities[].id")
+    _validate_unique_ids(
+        capabilities, lambda item: item.capability_id, "capabilities[].id")
 
     known_service_ids = {service.service_id for service in services}
     known_team_ids = {team.team_id for team in teams}
@@ -203,8 +209,10 @@ def load_config(config_path: Path) -> StrataConfig:
 
 
 def _parse_system(raw: Mapping[str, Any], *, config_key: str) -> SystemConfig:
-    _reject_unknown_keys(raw, {"name"}, context=config_key)
-    return SystemConfig(name=_require_string(raw, "name", context=config_key))
+    try:
+        return parse_system(raw, config_key=config_key)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
 
 
 def _parse_repositories(
@@ -216,7 +224,8 @@ def _parse_repositories(
     for index, raw_item in enumerate(raw_items):
         context = f"repositories[{index}]"
         item = _require_mapping_value(raw_item, context=context)
-        _reject_unknown_keys(item, {"name", "path", "service"}, context=context)
+        _reject_unknown_keys(
+            item, {"name", "path", "service"}, context=context)
         repositories.append(
             RepositoryConfig(
                 name=_require_string(item, "name", context=context),
@@ -235,7 +244,8 @@ def _parse_services(raw_items: list[Any]) -> tuple[ServiceConfig, ...]:
     for index, raw_item in enumerate(raw_items):
         context = f"services[{index}]"
         item = _require_mapping_value(raw_item, context=context)
-        _reject_unknown_keys(item, {"id", "name", "owns", "depends_on"}, context=context)
+        _reject_unknown_keys(
+            item, {"id", "name", "owns", "depends_on"}, context=context)
         owns_mapping = _require_mapping(item, "owns", context=context)
         _reject_unknown_keys(owns_mapping, {"team"}, context=f"{context}.owns")
         services.append(
@@ -243,9 +253,11 @@ def _parse_services(raw_items: list[Any]) -> tuple[ServiceConfig, ...]:
                 service_id=_require_string(item, "id", context=context),
                 name=_require_string(item, "name", context=context),
                 owns=ServiceOwnershipConfig(
-                    team=_require_string(owns_mapping, "team", context=f"{context}.owns")
+                    team=_require_string(
+                        owns_mapping, "team", context=f"{context}.owns")
                 ),
-                depends_on=_optional_string_list(item, "depends_on", context=context),
+                depends_on=_optional_string_list(
+                    item, "depends_on", context=context),
             )
         )
     return tuple(services)
@@ -261,7 +273,8 @@ def _parse_teams(raw_items: list[Any]) -> tuple[TeamConfig, ...]:
             TeamConfig(
                 team_id=_require_string(item, "id", context=context),
                 name=_require_string(item, "name", context=context),
-                members=_optional_string_list(item, "members", context=context),
+                members=_optional_string_list(
+                    item, "members", context=context),
             )
         )
     return tuple(teams)
@@ -272,12 +285,14 @@ def _parse_capabilities(raw_items: list[Any]) -> tuple[CapabilityConfig, ...]:
     for index, raw_item in enumerate(raw_items):
         context = f"capabilities[{index}]"
         item = _require_mapping_value(raw_item, context=context)
-        _reject_unknown_keys(item, {"id", "name", "implemented_by"}, context=context)
+        _reject_unknown_keys(
+            item, {"id", "name", "implemented_by"}, context=context)
         capabilities.append(
             CapabilityConfig(
                 capability_id=_require_string(item, "id", context=context),
                 name=_require_string(item, "name", context=context),
-                implemented_by=_optional_string_list(item, "implemented_by", context=context),
+                implemented_by=_optional_string_list(
+                    item, "implemented_by", context=context),
             )
         )
     return tuple(capabilities)
@@ -312,7 +327,8 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
         {"enabled", "thresholds", "weights", "llm"},
         context="agents.debt",
     )
-    thresholds_mapping = _require_mapping(debt_mapping, "thresholds", context="agents.debt")
+    thresholds_mapping = _require_mapping(
+        debt_mapping, "thresholds", context="agents.debt")
     _reject_unknown_keys(
         thresholds_mapping,
         {"high_risk", "medium_risk"},
@@ -345,7 +361,8 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
     )
     security_thresholds_mapping = security_mapping.get("thresholds", {})
     if not isinstance(security_thresholds_mapping, Mapping):
-        raise ConfigError("agents.security.thresholds must be a mapping if provided.")
+        raise ConfigError(
+            "agents.security.thresholds must be a mapping if provided.")
     _reject_unknown_keys(
         security_thresholds_mapping,
         {"high_priority", "candidate"},
@@ -353,7 +370,8 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
     )
     security_weights_mapping = security_mapping.get("weights", {})
     if not isinstance(security_weights_mapping, Mapping):
-        raise ConfigError("agents.security.weights must be a mapping if provided.")
+        raise ConfigError(
+            "agents.security.weights must be a mapping if provided.")
     _reject_unknown_keys(
         security_weights_mapping,
         {
@@ -377,7 +395,8 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
     try:
         return AgentsConfig(
             debt=DebtAgentConfig(
-                enabled=_require_bool(debt_mapping, "enabled", context="agents.debt"),
+                enabled=_require_bool(
+                    debt_mapping, "enabled", context="agents.debt"),
                 thresholds=DebtThresholdsConfig(
                     high_risk=_require_float(
                         thresholds_mapping,
@@ -391,15 +410,19 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
                     ),
                 ),
                 weights=DebtWeightsConfig(
-                    complexity=_optional_float(weights_mapping, "complexity", default=0.25),
-                    churn=_optional_float(weights_mapping, "churn", default=0.25),
+                    complexity=_optional_float(
+                        weights_mapping, "complexity", default=0.25),
+                    churn=_optional_float(
+                        weights_mapping, "churn", default=0.25),
                     ownership_risk=_optional_float(
                         weights_mapping,
                         "ownership_risk",
                         default=0.20,
                     ),
-                    test_gap=_optional_float(weights_mapping, "test_gap", default=0.15),
-                    incident=_optional_float(weights_mapping, "incident", default=0.15),
+                    test_gap=_optional_float(
+                        weights_mapping, "test_gap", default=0.15),
+                    incident=_optional_float(
+                        weights_mapping, "incident", default=0.15),
                 ),
                 llm=AgentLLMConfig(
                     enabled=_optional_bool_in_context(
@@ -408,8 +431,10 @@ def _parse_agents(raw: Mapping[str, Any]) -> AgentsConfig:
                         default=False,
                         context="agents.debt.llm",
                     ),
-                    provider=_optional_string(llm_mapping, "provider", context="agents.debt.llm"),
-                    model=_optional_string(llm_mapping, "model", context="agents.debt.llm"),
+                    provider=_optional_string(
+                        llm_mapping, "provider", context="agents.debt.llm"),
+                    model=_optional_string(
+                        llm_mapping, "model", context="agents.debt.llm"),
                     confidence_cap=_optional_float_in_context(
                         llm_mapping,
                         "confidence_cap",
@@ -533,8 +558,10 @@ def _parse_llm(raw: Any, *, config_dir: Path) -> LLMConfig:
     cache = _parse_llm_cache(raw.get("cache", {}), config_dir=config_dir)
     try:
         return LLMConfig(
-            enabled=_optional_bool_in_context(raw, "enabled", default=False, context="llm"),
-            provider=_optional_string(raw, "provider", context="llm") or "anthropic",
+            enabled=_optional_bool_in_context(
+                raw, "enabled", default=False, context="llm"),
+            provider=_optional_string(
+                raw, "provider", context="llm") or "anthropic",
             model=_optional_string(raw, "model", context="llm"),
             base_url=_optional_string(raw, "base_url", context="llm"),
             api_key_env=_optional_string(raw, "api_key_env", context="llm"),
@@ -544,7 +571,8 @@ def _parse_llm(raw: Any, *, config_dir: Path) -> LLMConfig:
                 default=1024,
                 context="llm",
             ),
-            prompt_version=_optional_string(raw, "prompt_version", context="llm"),
+            prompt_version=_optional_string(
+                raw, "prompt_version", context="llm"),
             cache=cache,
         )
     except ValueError as exc:
@@ -556,7 +584,8 @@ def _parse_llm_cache(raw: Any, *, config_dir: Path) -> LLMCacheConfig:
         raise ConfigError("llm.cache must be a mapping if provided.")
     _reject_unknown_keys(
         raw,
-        {"enabled", "path", "max_tokens_per_run", "record", "record_path", "audit_log_path"},
+        {"enabled", "path", "max_tokens_per_run",
+            "record", "record_path", "audit_log_path"},
         context="llm.cache",
     )
     raw_path = raw.get("path")
@@ -571,28 +600,33 @@ def _parse_llm_cache(raw: Any, *, config_dir: Path) -> LLMCacheConfig:
     if raw_record_path is not None:
         if not isinstance(raw_record_path, str):
             raise ConfigError("llm.cache.record_path must be a string.")
-        resolved_record_path = _resolve_relative_path(raw_record_path, config_dir=config_dir)
+        resolved_record_path = _resolve_relative_path(
+            raw_record_path, config_dir=config_dir)
 
     raw_audit_path = raw.get("audit_log_path")
     resolved_audit_path: Path | None = None
     if raw_audit_path is not None:
         if not isinstance(raw_audit_path, str):
             raise ConfigError("llm.cache.audit_log_path must be a string.")
-        resolved_audit_path = _resolve_relative_path(raw_audit_path, config_dir=config_dir)
+        resolved_audit_path = _resolve_relative_path(
+            raw_audit_path, config_dir=config_dir)
 
     raw_max_tokens = raw.get("max_tokens_per_run")
     max_tokens: int | None = None
     if raw_max_tokens is not None:
         if not isinstance(raw_max_tokens, int) or isinstance(raw_max_tokens, bool):
-            raise ConfigError("llm.cache.max_tokens_per_run must be an integer.")
+            raise ConfigError(
+                "llm.cache.max_tokens_per_run must be an integer.")
         max_tokens = raw_max_tokens
 
     try:
         return LLMCacheConfig(
-            enabled=_optional_bool_in_context(raw, "enabled", default=False, context="llm.cache"),
+            enabled=_optional_bool_in_context(
+                raw, "enabled", default=False, context="llm.cache"),
             path=resolved_path,
             max_tokens_per_run=max_tokens,
-            record=_optional_bool_in_context(raw, "record", default=False, context="llm.cache"),
+            record=_optional_bool_in_context(
+                raw, "record", default=False, context="llm.cache"),
             record_path=resolved_record_path,
             audit_log_path=resolved_audit_path,
         )
@@ -640,7 +674,8 @@ def _parse_extractors(raw: Any) -> ExtractorsConfig:
                 default=90,
                 context="extractors.git",
             ),
-            strict_paths=_optional_bool(git_mapping, "strict_paths", default=False),
+            strict_paths=_optional_bool(
+                git_mapping, "strict_paths", default=False),
         )
     )
 
@@ -654,7 +689,8 @@ def _validate_unique_ids(
     for item in items:
         value = key_getter(item)
         if value in seen:
-            raise ConfigError(f"Duplicate value '{value}' found for {field_name}.")
+            raise ConfigError(
+                f"Duplicate value '{value}' found for {field_name}.")
         seen.add(value)
 
 
@@ -704,7 +740,8 @@ def _optional_string_list(raw: Mapping[str, Any], key: str, *, context: str) -> 
     for index, item in enumerate(value):
         if not isinstance(item, str):
             raise ConfigError(f"{context}.{key}[{index}] must be a string.")
-        normalized.append(require_non_empty_text(item, field_name=f"{context}.{key}[{index}]"))
+        normalized.append(require_non_empty_text(
+            item, field_name=f"{context}.{key}[{index}]"))
     return tuple(normalized)
 
 
