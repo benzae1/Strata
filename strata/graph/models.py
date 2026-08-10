@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from strata.core._validation import require_non_empty_text
 
@@ -65,3 +68,71 @@ class GraphStats:
     edge_count: int
     node_counts_by_type: dict[str, int] = field(default_factory=dict)
     edge_counts_by_type: dict[str, int] = field(default_factory=dict)
+
+
+class EdgeDirection(StrEnum):
+    OUTGOING = "outgoing"
+    INCOMING = "incoming"
+    BOTH = "both"
+
+
+@dataclass(frozen=True, slots=True)
+class PropertyPredicate:
+    key: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
+class NodeQuery:
+    node_type: str | None = None
+    properties: tuple[PropertyPredicate, ...] = ()
+    limit: int = 100
+    cursor: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeQuery:
+    edge_type: str | None = None
+    source_id: str | None = None
+    target_id: str | None = None
+    properties: tuple[PropertyPredicate, ...] = ()
+    limit: int = 100
+    cursor: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GraphPage:
+    nodes: tuple[GraphNode, ...] = ()
+    edges: tuple[GraphEdge, ...] = ()
+    next_cursor: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TraversalQuery:
+    start_node_id: str
+    direction: EdgeDirection = EdgeDirection.OUTGOING
+    edge_type: str | None = None
+    max_depth: int = 1
+    max_results: int = 100
+
+
+@dataclass(frozen=True, slots=True)
+class TraversalResult:
+    nodes: tuple[GraphNode, ...]
+    edges: tuple[GraphEdge, ...]
+
+
+def encode_cursor(value: tuple[str, ...]) -> str:
+    return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).decode()
+
+
+def decode_cursor(cursor: str | None, *, size: int) -> tuple[str, ...] | None:
+    if cursor is None:
+        return None
+    try:
+        value = tuple(json.loads(base64.urlsafe_b64decode(cursor.encode()).decode()))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("Invalid graph cursor") from error
+    if len(value) != size or not all(isinstance(item, str) for item in value):
+        raise ValueError("Invalid graph cursor")
+    return value

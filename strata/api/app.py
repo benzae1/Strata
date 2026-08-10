@@ -7,13 +7,14 @@ from typing import cast
 
 from fastapi import Depends, FastAPI, HTTPException, status
 
-from strata.ui.routes import create_ui_router
-
 from strata.api.models import (
     FindingResponse,
+    GraphEdgeResponse,
     GraphNodeResponse,
+    GraphPageResponse,
     GraphStatsResponse,
     HealthResponse,
+    ReadinessResponse,
     IngestRequest,
     IngestResponse,
     NodeNeighborsResponse,
@@ -27,11 +28,14 @@ from strata.api.services import (
     MissingFindingError,
     MissingNodeError,
     build_api_service,
+    serialize_edge,
     serialize_finding,
     serialize_node,
     serialize_stats,
 )
 from strata.config import ConfigError
+from strata.diagnostics.readiness import check_readiness
+from strata.ui.routes import create_ui_router
 
 
 def create_app(*, service: ApiService | None = None) -> FastAPI:
@@ -55,11 +59,77 @@ def create_app(*, service: ApiService | None = None) -> FastAPI:
     ) -> HealthResponse:
         return HealthResponse.model_validate(api_service.health())
 
+    @app.get("/readiness", tags=["system"], response_model=ReadinessResponse)
+    def readiness(
+        config_path: str,
+        check_llm: bool = False,
+    ) -> ReadinessResponse:
+        """Report safe readiness information for a configured project."""
+
+        report = check_readiness(Path(config_path), check_llm=check_llm)
+        return ReadinessResponse(
+            ready=report.ready,
+            checks=[
+                {"name": item.name, "status": item.status.value, "message": item.message}
+                for item in report.checks
+            ],
+        )
+
     @app.get("/graph/stats", tags=["graph"], response_model=GraphStatsResponse)
     def graph_stats(
         api_service: ApiService = Depends(get_api_service),  # noqa: B008
     ) -> GraphStatsResponse:
         return GraphStatsResponse.model_validate(serialize_stats(api_service.graph_stats()))
+
+    @app.get("/nodes", tags=["graph"], response_model=GraphPageResponse)
+    def query_nodes(
+        node_type: str | None = None,
+        property_key: str | None = None,
+        property_value: str | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
+        api_service: ApiService = Depends(get_api_service),  # noqa: B008
+    ) -> GraphPageResponse:
+        try:
+            page = api_service.query_nodes(
+                node_type=node_type,
+                property_key=property_key,
+                property_value=property_value,
+                limit=limit,
+                cursor=cursor,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return GraphPageResponse(
+            nodes=[GraphNodeResponse.model_validate(serialize_node(node)) for node in page.nodes],
+            next_cursor=page.next_cursor,
+        )
+
+    @app.get("/edges", tags=["graph"], response_model=GraphPageResponse)
+    def query_edges(
+        edge_type: str | None = None,
+        source_id: str | None = None,
+        target_id: str | None = None,
+        property_key: str | None = None, property_value: str | None = None,
+        limit: int = 100, cursor: str | None = None,
+        api_service: ApiService = Depends(get_api_service),  # noqa: B008
+    ) -> GraphPageResponse:
+        try:
+            page = api_service.query_edges(
+                edge_type=edge_type,
+                source_id=source_id,
+                target_id=target_id,
+                property_key=property_key,
+                property_value=property_value,
+                limit=limit,
+                cursor=cursor,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return GraphPageResponse(
+            edges=[GraphEdgeResponse.model_validate(serialize_edge(edge)) for edge in page.edges],
+            next_cursor=page.next_cursor,
+        )
 
     @app.get("/findings", tags=["findings"], response_model=list[FindingResponse])
     def list_findings(
@@ -118,7 +188,14 @@ def create_app(*, service: ApiService | None = None) -> FastAPI:
         api_service: ApiService = Depends(get_api_service),  # noqa: B008
     ) -> IngestResponse:
         try:
-            summary = api_service.ingest(config_path=Path(request.config_path))
+            if request.full or request.explain_plan:
+                summary = api_service.ingest(
+                    config_path=Path(request.config_path), full=request.full,
+                    explain_plan=request.explain_plan,
+                )
+            else:
+                # Preserve the narrow existing service contract for embedders.
+                summary = api_service.ingest(config_path=Path(request.config_path))
         except (ConfigError, ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return IngestResponse(
@@ -129,6 +206,7 @@ def create_app(*, service: ApiService | None = None) -> FastAPI:
             edges_upserted=summary.edges_upserted,
             warnings=list(summary.warnings),
             graph_stats=GraphStatsResponse.model_validate(serialize_stats(summary.graph_stats)),
+            plan=list(summary.plan.extractor_actions),
         )
 
     @app.post("/agents/debt/run", tags=["agents"], response_model=RunDebtAgentResponse)

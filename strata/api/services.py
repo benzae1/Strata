@@ -13,9 +13,17 @@ from strata.graph import (
     AgentRunRecord,
     IngestionSummary,
     InMemoryGraphStore,
-    LocalFindingStore,
 )
-from strata.graph.models import GraphEdge, GraphNode, GraphStats
+from strata.graph.models import (
+    EdgeQuery,
+    GraphEdge,
+    GraphNode,
+    GraphPage,
+    GraphStats,
+    NodeQuery,
+    PropertyPredicate,
+)
+from strata.persistence.local_store import LocalFindingStore
 
 
 class MissingNodeError(Exception):
@@ -76,12 +84,31 @@ class ApiService:
         self.get_node(node_id)
         return tuple(self.graph_store.get_neighbors(node_id))
 
-    def ingest(self, config_path: Path) -> IngestionSummary:
+    def query_nodes(
+        self, *, node_type: str | None, property_key: str | None,
+        property_value: str | None, limit: int, cursor: str | None,
+    ) -> GraphPage:
+        predicates = _predicates(property_key, property_value)
+        return self.graph_store.query_nodes(
+            NodeQuery(node_type=node_type, properties=predicates, limit=limit, cursor=cursor)
+        )
+
+    def query_edges(
+        self, *, edge_type: str | None, source_id: str | None, target_id: str | None,
+        property_key: str | None, property_value: str | None, limit: int, cursor: str | None,
+    ) -> GraphPage:
+        predicates = _predicates(property_key, property_value)
+        return self.graph_store.query_edges(
+            EdgeQuery(edge_type=edge_type, source_id=source_id, target_id=target_id,
+                      properties=predicates, limit=limit, cursor=cursor)
+        )
+
+    def ingest(self, config_path: Path, *, full: bool = False, explain_plan: bool = False) -> IngestionSummary:
         """Run ingestion and replace the current in-memory graph snapshot."""
 
         new_store = InMemoryGraphStore()
         runtime = self.runtime_factory(graph_store=new_store)
-        summary = runtime.ingest(config_path)
+        summary = runtime.ingest(config_path, full=full, explain_plan=explain_plan)
         self.graph_store = new_store
         return summary
 
@@ -148,6 +175,12 @@ def build_api_service() -> ApiService:
         graph_store=InMemoryGraphStore(),
         findings_store=LocalFindingStore(Path(".strata") / "findings.json"),
     )
+
+
+def _predicates(key: str | None, value: str | None) -> tuple[PropertyPredicate, ...]:
+    if (key is None) != (value is None):
+        raise ValueError("property_key and property_value must be provided together.")
+    return () if key is None else (PropertyPredicate(key, value or ""),)
 
 def serialize_stats(stats: GraphStats) -> dict[str, object]:
     """Convert graph stats into a plain serialized structure."""

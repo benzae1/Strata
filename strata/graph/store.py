@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Protocol
 
-from strata.core.graph import GraphMutationBatch
-from strata.graph.models import GraphEdge, GraphNode, GraphStats
+from strata.core.graph import GraphMutationBatch, SnapshotScope
+from strata.graph.models import (
+    EdgeQuery,
+    GraphEdge,
+    GraphNode,
+    GraphPage,
+    GraphStats,
+    NodeQuery,
+    TraversalQuery,
+    TraversalResult,
+)
 
 
 class GraphStore(Protocol):
@@ -13,6 +23,24 @@ class GraphStore(Protocol):
 
     def apply_mutations(self, batch: GraphMutationBatch) -> None:
         """Apply a batch of graph mutations."""
+
+    def replace_snapshot(self, scope: SnapshotScope, batch: GraphMutationBatch) -> None:
+        """Atomically replace the entities observed for one source."""
+
+    def replace_snapshots(self, replacements: Sequence[tuple[SnapshotScope, GraphMutationBatch]]) -> None:
+        """Atomically replace a set of source snapshots."""
+
+    def query_nodes(self, query: NodeQuery) -> GraphPage: ...
+
+    def query_edges(self, query: EdgeQuery) -> GraphPage: ...
+
+    def traverse(self, query: TraversalQuery) -> TraversalResult: ...
+
+    def get_checkpoint(self, key: str) -> str | None: ...
+
+    def set_checkpoint(self, key: str, value: str) -> None: ...
+
+    def close(self) -> None: ...
 
     def get_node(self, node_id: str) -> GraphNode | None:
         """Return a node by ID if it exists."""

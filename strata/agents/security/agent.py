@@ -42,6 +42,7 @@ from strata.agents.security.verification import (
 from strata.config.models import StrataConfig
 from strata.core.findings import Finding
 from strata.graph.store import GraphStore
+from strata.graph.models import NodeQuery
 from strata.llm.client import LLMClient
 from strata.llm.source import SourceLocator
 
@@ -78,8 +79,8 @@ class DeterministicSecurityCandidateAgent(HybridAgent):
 
         context = _GraphSecurityContext.from_store(graph_store)
         candidates: list[_SecurityCandidateRecord] = []
-        file_nodes = sorted(graph_store.list_nodes(
-            node_type="File"), key=lambda node: node.node_id)
+        page = graph_store.query_nodes(NodeQuery(node_type="File", limit=1000))
+        file_nodes = sorted(page.nodes, key=lambda node: node.node_id)
 
         for file_node in file_nodes:
             record = _evaluate_file_candidate(

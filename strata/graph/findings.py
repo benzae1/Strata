@@ -8,31 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from strata.persistence.atomic import AtomicFile
+from strata.core.agents import AgentRunRecord
 from strata.core.findings import Finding
-
-
-@dataclass(frozen=True, slots=True)
-class AgentRunRecord:
-    """Summary metadata for the most recent run of an individual agent."""
-
-    agent_name: str
-    findings_count: int
-    updated_at: datetime
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "agent_name": self.agent_name,
-            "findings_count": self.findings_count,
-            "updated_at": self.updated_at.isoformat(),
-        }
-
-    @classmethod
-    def from_dict(cls, payload: dict[str, Any]) -> AgentRunRecord:
-        return cls(
-            agent_name=str(payload["agent_name"]),
-            findings_count=int(payload["findings_count"]),
-            updated_at=datetime.fromisoformat(str(payload["updated_at"])),
-        )
 
 
 class LocalFindingStore:
@@ -102,7 +79,7 @@ class LocalFindingStore:
 
         payload = AtomicFile(self._store_path).read_json() or {}
 
-        if payload.get("schema_version") != 1:
+        if payload.get("schema_version") not in (1, 2):
             raise ValueError("Unsupported findings store schema version.")
 
         raw_findings = payload.get("findings", [])
@@ -120,7 +97,7 @@ class LocalFindingStore:
 
         payload = AtomicFile(self._store_path).read_json() or {}
 
-        if payload.get("schema_version") != 1:
+        if payload.get("schema_version") not in (1, 2):
             raise ValueError("Unsupported findings store schema version.")
 
         raw_agent_runs = payload.get("agent_runs", [])

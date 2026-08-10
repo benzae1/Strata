@@ -13,7 +13,11 @@ from strata.application.contracts import Runtime
 from strata.application.runtime import StrataRuntime
 from strata.config import DEFAULT_CONFIG_YAML, ConfigError, load_config
 from strata.core.findings import FindingReference
-from strata.graph import LocalFindingStore
+from strata.persistence.local_store import LocalFindingStore
+from strata.reporting import evaluate_policy, export_json, export_sarif
+from strata.core.findings import Severity
+from strata.diagnostics.rendering import render_human
+from strata.diagnostics.readiness import check_readiness
 from strata.ui.serve import main as ui_serve_main
 
 
@@ -186,11 +190,13 @@ def ingest_command(
             help="Path to the Strata configuration file.",
         ),
     ] = Path("strata.yml"),
+    full: Annotated[bool, typer.Option("--full", help="Ignore ingestion checkpoints.")] = False,
+    explain_plan: Annotated[bool, typer.Option("--explain-plan", help="Include extractor checkpoint decisions.")] = False,
 ) -> None:
     """Run ingestion from configured data sources."""
 
     try:
-        summary = _build_runtime().ingest(config)
+        summary = _build_runtime().ingest(config, full=full, explain_plan=explain_plan)
     except ConfigError as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
     lines = [
@@ -203,7 +209,40 @@ def ingest_command(
     ]
     for warning in summary.warnings:
         lines.append(f"- {warning}")
+    if explain_plan:
+        lines.extend(f"- {name}: {action}" for name, action in summary.plan.extractor_actions)
     typer.echo("\n".join(lines))
+
+
+@app.command("export")
+def export_command(store_path: Path = DEFAULT_FINDINGS_STORE_PATH, output: Path = Path("strata-report.json"), sarif: bool = False) -> None:
+    """Export stored findings as deterministic JSON or SARIF."""
+    findings = LocalFindingStore(store_path).list_findings()
+    (export_sarif if sarif else export_json)(findings, output)
+    typer.echo(f"Exported {len(findings)} findings to {output}")
+
+
+@app.command("check")
+def check_command(store_path: Path = DEFAULT_FINDINGS_STORE_PATH, minimum_severity: Severity = Severity.HIGH) -> None:
+    """Evaluate stored findings for CI; exits 0 on pass and 1 on violation."""
+    outcome = evaluate_policy(LocalFindingStore(store_path).list_findings(), minimum_severity=minimum_severity)
+    typer.echo(outcome.message)
+    if outcome.status != "pass":
+        raise typer.Exit(code=1)
+
+
+@app.command("readiness")
+def readiness_command(
+    config: Path = Path("strata.yml"),
+    check_llm: bool = typer.Option(False, "--check-llm"),
+) -> None:
+    """Check local configuration and optional LLM connectivity."""
+
+    report = check_readiness(config, check_llm=check_llm)
+    for check in report.checks:
+        typer.echo(f"{check.name}: {check.status.value} — {check.message}")
+    if not report.ready:
+        raise typer.Exit(code=2)
 
 
 @app.command("run-agent")
@@ -230,6 +269,10 @@ def run_agent_command(
             help="Override hybrid-agent LLM usage for this run.",
         ),
     ] = None,
+    force_disabled: Annotated[
+        bool,
+        typer.Option("--force-disabled", help="Run an explicitly named disabled agent."),
+    ] = False,
 ) -> None:
     """Run a named analysis agent."""
 
@@ -241,12 +284,21 @@ def run_agent_command(
         )
 
     try:
-        result = StrataRuntime().run_agent(
-            agent_name,
-            config_path=config,
-            findings_store_path=store_path,
-            use_llm=use_llm,
-        )
+        if force_disabled:
+            result = StrataRuntime().run_agent(
+                agent_name,
+                config_path=config,
+                findings_store_path=store_path,
+                use_llm=use_llm,
+                force_disabled=True,
+            )
+        else:
+            result = StrataRuntime().run_agent(
+                agent_name,
+                config_path=config,
+                findings_store_path=store_path,
+                use_llm=use_llm,
+            )
     except (ConfigError, ValueError, RuntimeError) as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
 
@@ -262,6 +314,8 @@ def run_agent_command(
 
     if result.reason is not None:
         lines.append(f"Reason: {result.reason}")
+
+    lines.extend(render_human(diagnostic) for diagnostic in getattr(result, "diagnostics", ()))
 
     for finding in findings[:5]:
         lines.append(
@@ -578,6 +632,25 @@ def findings_show_command(
             f"- {recommendation.priority}: {recommendation.summary} | {recommendation.action}"
         )
     typer.echo("\n".join(lines))
+
+
+@findings_app.command("triage")
+def findings_triage_command(
+    finding_id: Annotated[str, typer.Argument(help="Finding identifier.")],
+    lifecycle: Annotated[str, typer.Option("--lifecycle")],
+    actor: Annotated[str, typer.Option("--actor")],
+    reason: Annotated[str, typer.Option("--reason")],
+    store_path: Path = DEFAULT_FINDINGS_STORE_PATH,
+) -> None:
+    """Record a lifecycle decision without editing the JSON store manually."""
+
+    try:
+        LocalFindingStore(store_path).set_lifecycle(
+            finding_id, lifecycle, actor=actor, reason=reason
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="finding-id") from exc
+    typer.echo(f"Updated {finding_id} lifecycle to {lifecycle}.")
 
 
 @graph_app.command("stats")

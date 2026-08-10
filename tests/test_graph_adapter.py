@@ -8,12 +8,13 @@ from pathlib import Path
 import pytest
 
 from strata.config.models import GraphStoreConfig
-from strata.core.graph import GraphEdgeMutation, GraphMutationBatch, GraphNodeMutation
+from strata.core.graph import GraphEdgeMutation, GraphMutationBatch, GraphNodeMutation, SnapshotScope
 from strata.core.references import GraphEdgeReference, GraphNodeReference
 from strata.graph.factory import build_graph_store
 from strata.graph.memory import InMemoryGraphStore
 from strata.graph.sqlite import SQLiteGraphStore
 from strata.graph.store import GraphStore
+from strata.graph.models import EdgeDirection, NodeQuery, PropertyPredicate, TraversalQuery
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +200,53 @@ def test_contract_reapplying_mutations_is_idempotent(store: GraphStore) -> None:
 
 def test_contract_missing_node_returns_none(store: GraphStore) -> None:
     assert store.get_node("nonexistent") is None
+
+
+def test_contract_replaces_only_one_source_snapshot(store: GraphStore) -> None:
+    first = _make_batch(
+        node_mutations=(
+            _node_mutation("file:old", "File"),
+            _node_mutation("file:shared", "File"),
+        )
+    )
+    store.replace_snapshot(SnapshotScope("code", "one"), first)
+    store.replace_snapshot(
+        SnapshotScope("code", "two"),
+        _make_batch(node_mutations=(_node_mutation("file:new", "File"),)),
+    )
+    assert store.get_node("file:old") is None
+    assert store.get_node("file:new") is not None
+
+
+def test_contract_queries_pages_and_traverses_both_directions(store: GraphStore) -> None:
+    store.apply_mutations(
+        _make_batch(
+            node_mutations=(
+                _node_mutation("service:a", "Service", owner="platform"),
+                _node_mutation("service:b", "Service", owner="payments"),
+                _node_mutation("service:c", "Service", owner="payments"),
+            ),
+            edge_mutations=(
+                _edge_mutation("DEPENDS_ON", "service:a", "Service", "service:b", "Service"),
+                _edge_mutation("DEPENDS_ON", "service:c", "Service", "service:a", "Service"),
+            ),
+        )
+    )
+    first = store.query_nodes(NodeQuery(node_type="Service", limit=1))
+    assert [node.node_id for node in first.nodes] == ["service:a"]
+    assert first.next_cursor is not None
+    second = store.query_nodes(NodeQuery(node_type="Service", limit=2, cursor=first.next_cursor))
+    assert [node.node_id for node in second.nodes] == ["service:b", "service:c"]
+    filtered = store.query_nodes(NodeQuery(properties=(PropertyPredicate("owner", "payments"),)))
+    assert [node.node_id for node in filtered.nodes] == ["service:b", "service:c"]
+    traversal = store.traverse(TraversalQuery("service:a", direction=EdgeDirection.BOTH))
+    assert [node.node_id for node in traversal.nodes] == ["service:b", "service:c"]
+
+
+def test_contract_checkpoints_persist(store: GraphStore) -> None:
+    assert store.get_checkpoint("code") is None
+    store.set_checkpoint("code", "abc")
+    assert store.get_checkpoint("code") == "abc"
 
 
 # ---------------------------------------------------------------------------

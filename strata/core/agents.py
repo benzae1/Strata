@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from strata.core._validation import require_non_empty_text
 from strata.core.references import GraphNodeReference
@@ -37,3 +38,19 @@ class AgentContext:
                 for node_type in self.required_node_types
             ),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunRecord:
+    """Latest persisted run summary for one analysis agent."""
+
+    agent_name: str
+    findings_count: int
+    updated_at: datetime
+
+    def to_dict(self) -> dict[str, str | int]:
+        return {"agent_name": self.agent_name, "findings_count": self.findings_count, "updated_at": self.updated_at.isoformat()}
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, object]) -> "AgentRunRecord":
+        return cls(str(payload["agent_name"]), int(payload["findings_count"]), datetime.fromisoformat(str(payload["updated_at"])))

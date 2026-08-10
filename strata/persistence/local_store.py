@@ -12,7 +12,7 @@ Implements:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Iterable
 
@@ -155,3 +155,35 @@ class LocalFindingStore:
             tuple(existing_runs.values()),
             previous_history,
         )
+
+    def save_findings(self, findings: tuple[Finding, ...]) -> None:
+        """Replace the complete finding set while retaining lifecycle history."""
+        history = self.list_history()
+        history.update_with_diff(compute_diff(self.list_findings(), findings))
+        self._write_payload(tuple(sorted(findings, key=lambda item: item.finding_id)), self.list_agent_runs(), history)
+
+    def get_finding(self, finding_id: str) -> Finding | None:
+        return next((item for item in self.list_findings() if item.finding_id == finding_id), None)
+
+    def set_lifecycle(
+        self,
+        finding_id: str,
+        lifecycle: str,
+        *,
+        actor: str,
+        reason: str,
+        expires_at: datetime | None = None,
+    ) -> None:
+        from strata.core.history import FindingLifecycle
+
+        if self.get_finding(finding_id) is None:
+            raise ValueError(f"Finding not found: {finding_id}")
+        history = self.list_history()
+        history.decide(
+            finding_id,
+            FindingLifecycle(lifecycle),
+            actor=actor,
+            reason=reason,
+            expires_at=expires_at,
+        )
+        self._write_payload(self.list_findings(), self.list_agent_runs(), history)

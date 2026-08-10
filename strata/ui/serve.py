@@ -10,7 +10,7 @@ import uvicorn
 
 from strata.api.app import create_app
 from strata.api.services import ApiService, build_api_service
-from strata.graph import LocalFindingStore
+from strata.persistence.local_store import LocalFindingStore
 
 DEFAULT_FINDINGS_STORE_PATH = Path(".strata") / "findings.json"
 
@@ -77,4 +77,3 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     app = create_app(service=service)
     uvicorn.run(app, host=args.host, port=args.port)
-

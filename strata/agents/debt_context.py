@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from strata.graph.models import GraphEdge, GraphNode
+from strata.graph.models import EdgeQuery, GraphEdge, GraphNode, NodeQuery
 from strata.graph.store import GraphStore
 
 
@@ -22,11 +22,8 @@ class _GraphDebtContext:
         cls,
         graph_store: GraphStore,
     ) -> _GraphDebtContext:
-        nodes = {
-            node.node_id: node
-            for node in graph_store.list_nodes()
-        }
-        all_edges = tuple(graph_store.list_edges())
+        nodes = {node.node_id: node for node in _all_nodes(graph_store)}
+        all_edges = tuple(_all_edges(graph_store))
 
         edges_by_type: dict[str, list[GraphEdge]] = {}
         incoming: dict[str, list[GraphEdge]] = {}
@@ -127,3 +124,13 @@ def _edge_sort_key(
         edge.target_id,
         edge.key_parts,
     )
+
+
+def _all_nodes(store: GraphStore) -> list[GraphNode]:
+    """Return the deterministic, bounded context used by debt scoring."""
+
+    return list(store.query_nodes(NodeQuery(limit=1000)).nodes)
+
+
+def _all_edges(store: GraphStore) -> list[GraphEdge]:
+    return list(store.query_edges(EdgeQuery(limit=1000)).edges)

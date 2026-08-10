@@ -27,3 +27,4 @@ class ExecutionSummary:
     run_id: RunId
     ingestion: IngestionSummary
     agent_results: tuple[AgentRunResult, ...]
+    diagnostics: tuple[object, ...] = ()

@@ -13,6 +13,13 @@ class HealthResponse(BaseModel):
     status: str
 
 
+class ReadinessResponse(BaseModel):
+    """Safe, structured readiness result."""
+
+    ready: bool
+    checks: list[dict[str, str]] = Field(default_factory=list)
+
+
 class GraphStatsResponse(BaseModel):
     """Serialized graph statistics."""
 
@@ -46,6 +53,14 @@ class NodeNeighborsResponse(BaseModel):
 
     node_id: str
     neighbors: list[GraphNodeResponse] = Field(default_factory=list)
+
+
+class GraphPageResponse(BaseModel):
+    """A deterministic graph page with an opaque continuation cursor."""
+
+    nodes: list[GraphNodeResponse] = Field(default_factory=list)
+    edges: list[GraphEdgeResponse] = Field(default_factory=list)
+    next_cursor: str | None = None
 
 
 class EvidenceItemResponse(BaseModel):
@@ -88,6 +103,8 @@ class IngestRequest(BaseModel):
     """Request payload for ingestion."""
 
     config_path: str
+    full: bool = False
+    explain_plan: bool = False
 
 
 class IngestResponse(BaseModel):
@@ -100,6 +117,7 @@ class IngestResponse(BaseModel):
     edges_upserted: int
     warnings: list[str] = Field(default_factory=list)
     graph_stats: GraphStatsResponse
+    plan: list[tuple[str, str]] = Field(default_factory=list)
 
 
 class RunDebtAgentRequest(BaseModel):

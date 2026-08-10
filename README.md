@@ -204,6 +204,8 @@ Only `incident_id` and `title` are required.
 | [docs/extractors.md](docs/extractors.md) | Extractor protocol, canonical events, adding extractors |
 | [docs/agents.md](docs/agents.md) | Agent interface, built-in agents, scoring, LLM gating |
 | [docs/api-ui.md](docs/api-ui.md) | API routes, request bodies, UI startup modes |
+| [docs/improvement-backlog.md](docs/improvement-backlog.md) | Prioritized product, platform, refactoring, quality, and documentation ideas |
+| [docs/four-person-plan-i01-i11.md](docs/four-person-plan-i01-i11.md) | Parallel workstreams, file ownership, dependencies, and integration plan for backlog items I01-I11 |
 
 When changing public behavior, update the docs closest to that surface and run
 the checks below.

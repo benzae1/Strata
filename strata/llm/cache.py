@@ -11,6 +11,7 @@ from typing import Any
 
 from strata.llm.client import LLMClient, LLMRequest, LLMResponse, LLMTokenUsage
 from strata.llm.fake import request_hash
+from strata.persistence.atomic import AtomicFile
 
 _logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ def _load_json_file(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        raw: Any = json.loads(path.read_text(encoding="utf-8"))
+        raw: Any = AtomicFile(path).read_json()
         if isinstance(raw, dict):
             return raw
     except (json.JSONDecodeError, OSError) as exc:
@@ -184,24 +185,27 @@ class CachingLLMClient:
         if self._cache_path is None:
             return
         try:
-            self._cache_path.write_text(
-                json.dumps(self._cache, indent=2, ensure_ascii=False),
-                encoding="utf-8",
+            # Keep the response-hash map shape for fixture compatibility while
+            # recording the format version alongside it.
+            AtomicFile(self._cache_path).write_json(
+                {"schema_version": 1, **self._cache}
             )
-        except OSError as exc:
+        except (OSError, RuntimeError) as exc:
             _logger.warning("Failed to write LLM cache to %s: %s", self._cache_path, exc)
 
     def _write_to_record(self, key: str, response: LLMResponse) -> None:
-        existing = _load_json_file(self._record_path)  # type: ignore[arg-type]
+        record_path = self._record_path
+        if record_path is None:
+            return
+        existing = _load_json_file(record_path)
         existing[key] = response_to_dict(response)
         try:
-            self._record_path.write_text(  # type: ignore[union-attr]
-                json.dumps(existing, indent=2, ensure_ascii=False),
-                encoding="utf-8",
+            AtomicFile(record_path).write_json(
+                {"schema_version": 1, **existing}
             )
-        except OSError as exc:
+        except (OSError, RuntimeError) as exc:
             _logger.warning(
-                "Failed to write LLM fixture record to %s: %s", self._record_path, exc
+                "Failed to write LLM fixture record to %s: %s", record_path, exc
             )
 
     def _append_audit_entry(self, entry: AuditEntry) -> None:
