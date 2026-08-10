@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
+from strata.persistence.atomic import AtomicFile
 from strata.core.findings import Finding
 
 
@@ -85,38 +85,50 @@ class LocalFindingStore:
 
         self._store_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
+            "schema_version": 1,
             "findings": [finding.to_dict() for finding in findings],
             "agent_runs": [
                 record.to_dict()
                 for record in sorted(agent_runs, key=lambda record: record.agent_name)
             ],
         }
-        self._store_path.write_text(
-            json.dumps(payload, indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
+        AtomicFile(self._store_path).write_json(payload)
 
     def list_findings(self) -> tuple[Finding, ...]:
         """Load all persisted findings."""
 
         if not self._store_path.is_file():
             return ()
-        payload = json.loads(self._store_path.read_text(encoding="utf-8"))
+
+        payload = AtomicFile(self._store_path).read_json() or {}
+
+        if payload.get("schema_version") != 1:
+            raise ValueError("Unsupported findings store schema version.")
+
         raw_findings = payload.get("findings", [])
         if not isinstance(raw_findings, list):
             raise ValueError(f"Invalid findings store format in {self._store_path}.")
+
         return tuple(Finding.from_dict(item) for item in raw_findings)
+
 
     def list_agent_runs(self) -> tuple[AgentRunRecord, ...]:
         """Load the latest per-agent run summaries from disk."""
 
         if not self._store_path.is_file():
             return ()
-        payload = json.loads(self._store_path.read_text(encoding="utf-8"))
+
+        payload = AtomicFile(self._store_path).read_json() or {}
+
+        if payload.get("schema_version") != 1:
+            raise ValueError("Unsupported findings store schema version.")
+
         raw_agent_runs = payload.get("agent_runs", [])
         if not isinstance(raw_agent_runs, list):
             raise ValueError(f"Invalid findings store format in {self._store_path}.")
+
         return tuple(AgentRunRecord.from_dict(item) for item in raw_agent_runs)
+
 
     def get_finding(self, finding_id: str) -> Finding | None:
         """Return a single persisted finding by ID."""
