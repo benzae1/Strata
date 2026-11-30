@@ -111,3 +111,7 @@ def stable_hash(parts: Iterable[str]) -> str:
 def finding_id(agent_name: str, finding_key_parts: Iterable[str]) -> str:
     agent = _normalize_token(agent_name)
     return f"finding:{agent}:{stable_hash(finding_key_parts)}"
+
+
+def security_signal_id(file_ref: str, *parts: str) -> str:
+    return f"signal:{stable_hash((file_ref, *(part or '-' for part in parts)))}"

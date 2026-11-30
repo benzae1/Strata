@@ -3,20 +3,20 @@
 Strata builds a multi-layer graph of a software system, then runs explainable
 agents over that graph.
 
-It is not just a code scanner. The graph connects code structure, Git history,
-service ownership, runtime dependencies, incidents, and business capabilities so
-analysis can explain why a risk matters and where the evidence came from.
+The graph connects code structure, Git history, service ownership, runtime
+dependencies, incidents, and business capabilities so findings can explain why a
+risk matters and where the evidence came from.
 
 ## Current Capabilities
 
-- Ingest `strata.yml`, local repositories, Git history, Python code structure,
-  and JSON/CSV incident files into a property graph.
+- Ingest local repositories, Git history, Python code structure, JSON/CSV
+  incidents, and SARIF reports into a property graph.
 - Run the **Ownership-Weighted Technical Debt** agent using transparent weighted
   scoring across complexity, churn, ownership diffusion, test gaps, and incident
   history.
 - Run the **Security Review Candidate** agent using deterministic security
   signals, with optional LLM verification over bounded source slices.
-- Store findings in a communal JSON file so rerunning one agent preserves the
+- Store findings in a shared JSON file so rerunning one agent preserves the
   latest results from other agents.
 - Inspect graph stats and findings through the CLI, FastAPI API, or server-rendered
   UI.
@@ -24,21 +24,22 @@ analysis can explain why a risk matters and where the evidence came from.
 ## Requirements
 
 - Python 3.11+
+- Git for cloning the repository and extracting commit history
 
 ## Install
 
-For local development:
+From the repository root:
 
 ```bash
-python -m pip install -e ".[dev]"
+python -m pip install .
 ```
 
 Optional LLM provider extras:
 
 ```bash
-python -m pip install -e ".[llm-openai]"
-python -m pip install -e ".[llm-anthropic]"
-python -m pip install -e ".[llm]"
+python -m pip install ".[llm-openai]"
+python -m pip install ".[llm-anthropic]"
+python -m pip install ".[llm]"
 ```
 
 On Windows, the one-step installer performs a user-scoped editable install and
@@ -51,26 +52,21 @@ scripts\install-windows.cmd --extras dev,llm-openai
 
 ## Quickstart
 
-Create and validate a starter config:
+Save the YAML in [Configuration](#configuration) as `strata.yml` in the Strata
+checkout to analyze this repository.
+
+Validate the config, inspect the graph, and run the enabled agents offline:
 
 ```bash
-strata init
 strata config validate --config strata.yml
-```
-
-Run ingestion and all registered agents:
-
-```bash
-strata ingest --config strata.yml
-strata run all --config strata.yml --store-path .strata/findings.json
+strata graph stats --config strata.yml
+strata run all --config strata.yml --no-llm --store-path .strata/findings.json
 ```
 
 Inspect results:
 
 ```bash
-strata graph stats --config strata.yml
 strata findings list --store-path .strata/findings.json
-strata findings show <finding-id> --store-path .strata/findings.json
 ```
 
 Open the preloaded UI:
@@ -98,37 +94,31 @@ The legacy commands `strata run-agent <agent>` and `strata run-all-agents` are
 still available. The shorter `strata run ...` aliases are preferred for day-to-day
 use.
 
-## Configuration Shape
+## Configuration
 
-A minimal Strata config declares the system, repositories, services, teams,
-capabilities, incident sources, and agent settings. Relative paths are resolved
-from the directory containing `strata.yml`.
+To analyze another checkout, set `repositories[0].path` to that directory.
+Strata resolves relative paths from the directory containing `strata.yml`.
 
 ```yaml
 system:
-  name: demo-commerce
+  name: strata-demo
 
 repositories:
-  - name: billing-service
-    path: ./billing-service
-    service: billing
+  - name: strata
+    path: .
+    service: strata
 
 services:
-  - id: billing
-    name: Billing Service
+  - id: strata
+    name: Strata
     owns:
-      team: payments
+      team: maintainers
 
 teams:
-  - id: payments
-    name: Payments Team
+  - id: maintainers
+    name: Maintainers
 
-capabilities:
-  - id: payments
-    name: Payments
-    implemented_by:
-      - billing
-
+capabilities: []
 incidents: []
 
 agents:
@@ -204,8 +194,7 @@ Only `incident_id` and `title` are required.
 | [docs/extractors.md](docs/extractors.md) | Extractor protocol, canonical events, adding extractors |
 | [docs/agents.md](docs/agents.md) | Agent interface, built-in agents, scoring, LLM gating |
 | [docs/api-ui.md](docs/api-ui.md) | API routes, request bodies, UI startup modes |
-| [docs/improvement-backlog.md](docs/improvement-backlog.md) | Prioritized product, platform, refactoring, quality, and documentation ideas |
-| [docs/four-person-plan-i01-i11.md](docs/four-person-plan-i01-i11.md) | Parallel workstreams, file ownership, dependencies, and integration plan for backlog items I01-I11 |
+| [docs/diagnostics.md](docs/diagnostics.md) | Structured diagnostics, redaction, and retention |
 
 When changing public behavior, update the docs closest to that surface and run
 the checks below.
@@ -213,9 +202,8 @@ the checks below.
 ## Development Checks
 
 ```bash
-pytest
-ruff check .
-mypy strata
+python -m pip install -e ".[dev]"
+python scripts/check.py
 ```
 
 Useful documentation accuracy checks:
@@ -226,3 +214,7 @@ strata config template --output .strata/doc-check.yml --force
 strata config validate --config .strata/doc-check.yml
 strata help
 ```
+
+## License
+
+The package metadata designates Strata as proprietary. See [pyproject.toml](pyproject.toml).

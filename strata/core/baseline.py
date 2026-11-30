@@ -9,8 +9,8 @@ Provides:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
 
 from strata.core.findings import Finding
 from strata.core.history import FindingHistoryRecord, FindingLifecycle

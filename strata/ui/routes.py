@@ -34,7 +34,9 @@ def create_ui_router(get_service: Callable[[], ApiService]) -> APIRouter:
     router = APIRouter(prefix="/ui", include_in_schema=False)
     templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
 
-    def _render(request: Request, template: str, context: dict[str, Any], status_code: int = 200) -> HTMLResponse:
+    def _render(
+        request: Request, template: str, context: dict[str, Any], status_code: int = 200
+    ) -> HTMLResponse:
         return templates.TemplateResponse(request, template, context, status_code=status_code)
 
     @router.get("/", response_class=HTMLResponse)

@@ -9,6 +9,9 @@ CLI output uses the human renderer; API consumers receive structured readiness
 results. Context keys associated with credentials, tokens, prompts, and source
 content are redacted before rendering.
 
+When LLM assistance is enabled, the selected provider may receive bounded
+source excerpts. Run the CLI with `--no-llm` to keep analysis local.
+
 Persisted findings, LLM caches, and fixture records are local project state.
 Treat them as operational data: retain only as long as needed for comparison,
 restrict access to the project directory, and remove obsolete cache/fixture

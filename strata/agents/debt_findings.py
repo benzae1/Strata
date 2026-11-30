@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from strata.agents.debt_context import _GraphDebtContext
-from strata.agents.debt_metrics import _FileDebtMetrics
+from strata.agents.debt_metrics import _FileDebtMetrics, parse_timestamp
 from strata.agents.debt_signals import (
     ChurnSignalInput,
     ComplexitySignalInput,
@@ -36,15 +36,8 @@ def _build_signal_set(
     file_metrics: _FileDebtMetrics,
 ) -> DebtSignalSet:
     complexity_input = ComplexitySignalInput(
-        cyclomatic_complexity=float(
-            file_metrics.function_count
-            + file_metrics.class_count * 2
-        ),
-        cognitive_complexity=float(
-            file_metrics.function_count * 2
-            + file_metrics.class_count * 3
-            + file_metrics.import_count
-        ),
+        cyclomatic_complexity=file_metrics.max_cyclomatic,
+        cognitive_complexity=file_metrics.max_cognitive,
         line_count=file_metrics.line_count,
     )
 
@@ -56,6 +49,8 @@ def _build_signal_set(
     ownership_input = OwnershipSignalInput(
         contributor_count=file_metrics.contributor_count,
         primary_owner_share=file_metrics.primary_owner_share,
+        commit_count=file_metrics.window_commit_count,
+        owner_commit_share=file_metrics.owner_commit_share,
     )
 
     test_gap_input = TestGapSignalInput(
@@ -65,43 +60,27 @@ def _build_signal_set(
     )
 
     incident_input = IncidentSignalInput(
-        incident_count=len(
-            file_metrics.related_incident_ids
+        incident_count=(
+            len(file_metrics.related_incident_ids) if file_metrics.incidents_known else None
         ),
         recent_incident_count=(
-            file_metrics.recent_incident_count
+            file_metrics.recent_incident_count if file_metrics.incidents_known else None
         ),
     )
 
     system_importance_input = SystemImportanceSignalInput(
-        dependent_service_count=(
-            file_metrics.dependent_service_count
-        ),
+        dependent_service_count=(file_metrics.dependent_service_count),
         capability_count=file_metrics.capability_count,
         is_critical_path=file_metrics.is_critical_path,
     )
 
     return DebtSignalSet(
-        complexity=calculate_complexity_score(
-            complexity_input
-        ),
-        churn=calculate_churn_score(
-            churn_input
-        ),
-        ownership_risk=calculate_ownership_risk_score(
-            ownership_input
-        ),
-        test_gap=calculate_test_gap_score(
-            test_gap_input
-        ),
-        incident=calculate_incident_correlation_score(
-            incident_input
-        ),
-        system_importance=(
-            calculate_system_importance_score(
-                system_importance_input
-            )
-        ),
+        complexity=calculate_complexity_score(complexity_input),
+        churn=calculate_churn_score(churn_input),
+        ownership_risk=calculate_ownership_risk_score(ownership_input),
+        test_gap=calculate_test_gap_score(test_gap_input),
+        incident=calculate_incident_correlation_score(incident_input),
+        system_importance=(calculate_system_importance_score(system_importance_input)),
     )
 
 
@@ -121,11 +100,7 @@ def _build_finding(
         signals,
     )
 
-    summary = (
-        f"{path_label} is {severity.value}-risk debt because "
-        + ", ".join(reasons)
-        + "."
-    )
+    summary = f"{path_label} is {severity.value}-risk debt because " + ", ".join(reasons) + "."
 
     recommendations = _build_recommendations(
         file_metrics,
@@ -140,10 +115,8 @@ def _build_finding(
 
     return Finding.create(
         agent_name="debt",
-        title=(
-            f"{path_label} is "
-            f"{severity.value}-risk technical debt"
-        ),
+        rule_id="file-debt",
+        title=(f"{path_label} is {severity.value}-risk technical debt"),
         severity=severity,
         confidence=confidence,
         affected_nodes=(
@@ -182,6 +155,8 @@ def _build_evidence(
             evidence_type="complexity",
             label="Structural complexity",
             value=(
+                f"max cyclomatic {_or_unknown(file_metrics.max_cyclomatic)}, "
+                f"max cognitive {_or_unknown(file_metrics.max_cognitive)}, "
                 f"{file_metrics.function_count} functions, "
                 f"{file_metrics.class_count} classes, "
                 f"{file_metrics.import_count} imports, "
@@ -204,7 +179,8 @@ def _build_evidence(
             value=(
                 f"{file_metrics.contributor_count or 0} contributors, "
                 "primary owner share "
-                f"{((file_metrics.primary_owner_share or 0.0) * 100):.0f}%"
+                f"{((file_metrics.primary_owner_share or 0.0) * 100):.0f}%, "
+                f"owning team share {_percent_or_unknown(file_metrics.owner_commit_share)}"
             ),
             source_node_id=file_node_id,
         ),
@@ -249,6 +225,27 @@ def _build_evidence(
     return tuple(evidence)
 
 
+def _ownership_action(file_metrics: _FileDebtMetrics) -> str:
+    if file_metrics.contributor_count == 1:
+        return "Pair a second engineer on this file; one person made every recent change."
+    if (file_metrics.owner_commit_share or 0.0) < 0.5 and (
+        file_metrics.owner_commit_share is not None
+    ):
+        return "Review the declared owner; most recent changes come from outside that team."
+    return (
+        "Nominate a primary owner for the file and review recent changes with the most "
+        "frequent contributors."
+    )
+
+
+def _or_unknown(value: int | None) -> str:
+    return "unknown" if value is None else str(value)
+
+
+def _percent_or_unknown(value: float | None) -> str:
+    return "unknown" if value is None else f"{value * 100:.0f}%"
+
+
 def _build_recommendations(
     file_metrics: _FileDebtMetrics,
     signals: DebtSignalSet,
@@ -272,19 +269,12 @@ def _build_recommendations(
         recommendations.append(
             Recommendation(
                 summary="Assign clear ownership",
-                action=(
-                    "Nominate a primary owner for the file and "
-                    "review recent changes with the most frequent "
-                    "contributors."
-                ),
+                action=_ownership_action(file_metrics),
                 priority="high",
             )
         )
 
-    if (
-        signals.complexity.score >= 0.5
-        or signals.churn.score >= 0.5
-    ):
+    if signals.complexity.score >= 0.5 or signals.churn.score >= 0.5:
         recommendations.append(
             Recommendation(
                 summary="Reduce change surface",
@@ -315,8 +305,7 @@ def _build_recommendations(
             Recommendation(
                 summary="Monitor current debt trend",
                 action=(
-                    "Keep the file under observation and reassess "
-                    "after the next ingestion run."
+                    "Keep the file under observation and reassess after the next ingestion run."
                 ),
                 priority="low",
             )
@@ -344,25 +333,16 @@ def _finding_reasons(
             reasons.append("test coverage is thin")
 
     if signals.incident.score >= 0.5:
-        reasons.append(
-            "it is linked to "
-            f"{file_metrics.recent_incident_count} recent incidents"
-        )
+        reasons.append(f"it is linked to {file_metrics.recent_incident_count} recent incidents")
 
     if signals.complexity.score >= 0.5:
-        reasons.append(
-            "the module is structurally complex"
-        )
+        reasons.append("the module is structurally complex")
 
     if signals.system_importance.score >= 0.5:
-        reasons.append(
-            "it supports an important service path"
-        )
+        reasons.append("it supports an important service path")
 
     if not reasons:
-        reasons.append(
-            "multiple debt signals remain elevated"
-        )
+        reasons.append("multiple debt signals remain elevated")
 
     return tuple(reasons)
 
@@ -417,55 +397,33 @@ def _finding_created_at(
     candidate_timestamps: list[datetime] = []
 
     for incident_id in file_metrics.related_incident_ids:
-        incident_node = context.get_node(
-            incident_id
-        )
+        incident_node = context.get_node(incident_id)
 
         if incident_node is None:
             continue
 
-        timestamp_value = incident_node.properties.get(
-            "timestamp"
-        )
+        timestamp_value = incident_node.properties.get("timestamp")
 
         if timestamp_value is None:
             continue
 
-        candidate_timestamps.append(
-            datetime.fromisoformat(
-                timestamp_value.replace(
-                    "Z",
-                    "+00:00",
-                )
-            )
-        )
+        candidate_timestamps.append(parse_timestamp(timestamp_value))
 
     for touched_edge in context.incoming(
         file_metrics.file_node.node_id,
         edge_type="TOUCHED",
     ):
-        commit_node = context.get_node(
-            touched_edge.source_id
-        )
+        commit_node = context.get_node(touched_edge.source_id)
 
         if commit_node is None:
             continue
 
-        authored_at = commit_node.properties.get(
-            "authored_at"
-        )
+        authored_at = commit_node.properties.get("authored_at")
 
         if authored_at is None:
             continue
 
-        candidate_timestamps.append(
-            datetime.fromisoformat(
-                authored_at.replace(
-                    "Z",
-                    "+00:00",
-                )
-            )
-        )
+        candidate_timestamps.append(parse_timestamp(authored_at))
 
     if candidate_timestamps:
         return max(candidate_timestamps)

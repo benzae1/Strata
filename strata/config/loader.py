@@ -158,7 +158,9 @@ def load_config(config_path: Path) -> StrataConfig:
     llm = _parse_llm(raw_data.get("llm", {}), config_dir=resolved_path.parent)
     agents = _parse_agents(_require_mapping(
         raw_data, "agents", context="root"))
-    extractors = _parse_extractors(raw_data.get("extractors", {}))
+    extractors = _parse_extractors(
+        raw_data.get("extractors", {}), config_dir=resolved_path.parent
+    )
     graph_store = _parse_graph_store(
         raw_data.get("graph_store", {}),
         config_dir=resolved_path.parent,
@@ -180,6 +182,14 @@ def load_config(config_path: Path) -> StrataConfig:
             raise ConfigError(
                 "repositories[].service references unknown service "
                 f"'{repository.service}' for repository '{repository.name}'."
+            )
+
+    known_repository_names = {repository.name for repository in repositories}
+    for report in extractors.sarif:
+        if report.repository not in known_repository_names:
+            raise ConfigError(
+                f"extractors.sarif[].repository references unknown repository "
+                f"'{report.repository}'."
             )
 
     for service in services:
@@ -325,9 +335,11 @@ def _parse_graph_store(
 
 def _parse_extractors(
     raw: Any,
+    *,
+    config_dir: Path,
 ) -> ExtractorsConfig:
     try:
-        return parse_extractors(raw)
+        return parse_extractors(raw, config_dir=config_dir)
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
 

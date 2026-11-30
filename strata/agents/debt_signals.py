@@ -8,6 +8,9 @@ from typing import ClassVar
 from strata.config.models import DebtWeightsConfig
 from strata.core._validation import require_probability
 
+_MIN_CONCENTRATION_COMMITS = 5
+_MAX_CONCENTRATION_RISK = 0.7
+
 
 @dataclass(frozen=True, slots=True)
 class SignalScore:
@@ -53,6 +56,8 @@ class OwnershipSignalInput:
 
     contributor_count: int | None = None
     primary_owner_share: float | None = None
+    commit_count: int | None = None
+    owner_commit_share: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +165,12 @@ def calculate_churn_score(signal: ChurnSignalInput) -> SignalScore:
 
 
 def calculate_ownership_risk_score(signal: OwnershipSignalInput) -> SignalScore:
-    """Return normalized ownership risk from spread and concentration data."""
+    """Return the worst of three ownership risks.
+
+    Changes spread over many people, dependence on a single person, and changes made
+    mostly from outside the declared owning team are separate failure modes, so one
+    healthy measure must not average away another.
+    """
 
     ownership_share_component = _score_inverted_probability(signal.primary_owner_share)
     contributor_component = None
@@ -169,7 +179,7 @@ def calculate_ownership_risk_score(signal: OwnershipSignalInput) -> SignalScore:
             raise ValueError("contributor_count must be greater than or equal to zero.")
         contributor_component = min(signal.contributor_count / 8.0, 1.0)
 
-    return _average_available(
+    spread = _average_available(
         (
             ownership_share_component,
             contributor_component,
@@ -179,6 +189,23 @@ def calculate_ownership_risk_score(signal: OwnershipSignalInput) -> SignalScore:
             "contributor_count",
         ),
     )
+    outsider = _score_inverted_probability(signal.owner_commit_share)
+    if spread.is_missing and outsider is None:
+        return spread
+    return SignalScore(
+        score=max(spread.score, _concentration_risk(signal), outsider or 0.0),
+        missing_fields=spread.missing_fields,
+    )
+
+
+def _concentration_risk(signal: OwnershipSignalInput) -> float:
+    """Score dependence on one person, scaled by how much they changed the file."""
+
+    if signal.primary_owner_share is None:
+        return 0.0
+    dominance = max(signal.primary_owner_share - 0.75, 0.0) / 0.25
+    commits = _MIN_CONCENTRATION_COMMITS if signal.commit_count is None else signal.commit_count
+    return _MAX_CONCENTRATION_RISK * dominance * min(commits / _MIN_CONCENTRATION_COMMITS, 1.0)
 
 
 def calculate_test_gap_score(signal: TestGapSignalInput) -> SignalScore:
@@ -283,6 +310,7 @@ def calculate_weighted_debt_score(
 
     ``system_importance`` is calculated separately but intentionally excluded from the
     default aggregate until the debt agent uses it as a ranking or prioritization context.
+    Missing signals are left out of the average: unknown is not the same as no risk.
     """
 
     resolved_weights = weights or DebtWeightsConfig()
@@ -293,15 +321,16 @@ def calculate_weighted_debt_score(
         "test_gap": (signals.test_gap, resolved_weights.test_gap),
         "incident": (signals.incident, resolved_weights.incident),
     }
-    total_weight = sum(weight for _, weight in weighted_components.values())
-    if total_weight <= 0.0:
+    if sum(weight for _, weight in weighted_components.values()) <= 0.0:
         raise ValueError("At least one debt weight must be greater than zero.")
 
-    weighted_sum = sum(
-        signal.score * weight for signal, weight in weighted_components.values()
-    )
+    available = [
+        (signal, weight) for signal, weight in weighted_components.values() if not signal.is_missing
+    ]
+    total_weight = sum(weight for _, weight in available)
+    weighted_sum = sum(signal.score * weight for signal, weight in available)
     return WeightedDebtScore(
-        score=min(weighted_sum / total_weight, 1.0),
+        score=min(weighted_sum / total_weight, 1.0) if total_weight > 0.0 else 0.0,
         component_scores={
             "complexity": signals.complexity.score,
             "churn": signals.churn.score,

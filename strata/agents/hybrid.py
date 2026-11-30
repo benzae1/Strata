@@ -9,6 +9,7 @@ from strata.config.models import AgentLLMConfig, StrataConfig
 from strata.core._validation import require_non_empty_text, require_probability
 from strata.core.findings import EvidenceItem, Finding
 from strata.core.ids import finding_id as make_finding_id
+from strata.diagnostics.models import Diagnostic, DiagnosticSeverity
 from strata.graph.store import GraphStore
 from strata.llm.client import LLMClient
 
@@ -89,6 +90,26 @@ class HybridAgent(ABC):
 
     def __init__(self, *, llm: LLMClient | None = None) -> None:
         self.llm = llm
+        self._diagnostics: list[Diagnostic] = []
+
+    @property
+    def diagnostics(self) -> tuple[Diagnostic, ...]:
+        """Return problems and audit notes from the most recent run."""
+
+        return tuple(self._diagnostics)
+
+    def report_llm_failure(self, phase: str, error: Exception) -> None:
+        """Record that an LLM phase fell back to deterministic output."""
+
+        self._diagnostics.append(
+            Diagnostic(
+                code="agent.llm_failed",
+                severity=DiagnosticSeverity.ERROR,
+                component=f"agent.{self.name}",
+                message=f"LLM {phase} failed: {type(error).__name__}: {error}",
+                remediation="Check the LLM configuration, or run with --no-llm.",
+            )
+        )
 
     @abstractmethod
     def analyze(
@@ -130,6 +151,7 @@ class HybridAgent(ABC):
     ) -> tuple[Finding, ...]:
         """Run deterministic analysis, then optional LLM enrich/generate phases."""
 
+        self._diagnostics.clear()
         deterministic = self.analyze(graph_store=graph_store, config=config)
         if self.llm is None or not self._agent_llm_config(config).enabled:
             return deterministic

@@ -24,6 +24,12 @@ class Severity(StrEnum):
     HIGH = "high"
     CRITICAL = "critical"
 
+    @property
+    def rank(self) -> int:
+        """Return the ordering position, from least to most severe."""
+
+        return list(Severity).index(self)
+
 
 @dataclass(frozen=True, slots=True)
 class EvidenceItem:
@@ -120,6 +126,7 @@ class Finding:
     evidence: tuple[EvidenceItem, ...]
     recommendations: tuple[Recommendation, ...]
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    rule_id: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -176,31 +183,27 @@ class Finding:
         evidence: tuple[EvidenceItem, ...],
         recommendations: tuple[Recommendation, ...],
         created_at: datetime | None = None,
+        rule_id: str | None = None,
+        identity_parts: tuple[str, ...] = (),
     ) -> Finding:
-        """Create a finding with a deterministic ID derived from its stable inputs."""
+        """Create a finding whose ID survives changes to its measured values.
+
+        The ID covers the agent, rule, affected nodes, and ``identity_parts`` (for
+        example the enclosing symbol). Severity, prose, and evidence are excluded so
+        triage decisions stay attached as measurements move. Without a ``rule_id`` the
+        title identifies the rule, so titles must then not contain measured values.
+        """
 
         normalized_agent_name = require_non_empty_text(agent_name, field_name="agent_name")
-        stable_parts = tuple(
-            part
-            for part in (
-                normalized_agent_name,
-                title,
-                severity.value,
-                summary,
-                *(node.node_id for node in affected_nodes),
-                *(item.evidence_type for item in evidence),
-                *(item.label for item in evidence),
-                *(item.value for item in evidence),
-                *(item.source_node_id for item in evidence if item.source_node_id is not None),
-                *(item.source_data for item in evidence if item.source_data is not None),
-                *(recommendation.summary for recommendation in recommendations),
-                *(recommendation.action for recommendation in recommendations),
-                *(recommendation.priority for recommendation in recommendations),
-            )
-            if part is not None
+        stable_parts = (
+            normalized_agent_name,
+            rule_id or title,
+            *sorted(node.node_id for node in affected_nodes),
+            *(part or "-" for part in identity_parts),
         )
         return cls(
             finding_id=make_finding_id(normalized_agent_name, stable_parts),
+            rule_id=rule_id or "",
             agent_name=normalized_agent_name,
             title=title,
             severity=severity,
@@ -218,6 +221,7 @@ class Finding:
         return {
             "finding_id": self.finding_id,
             "agent_name": self.agent_name,
+            "rule_id": self.rule_id,
             "title": self.title,
             "severity": self.severity.value,
             "confidence": self.confidence,
@@ -299,4 +303,5 @@ class Finding:
                 for recommendation in payload["recommendations"]
             ),
             created_at=datetime.fromisoformat(str(payload["created_at"])),
+            rule_id=str(payload.get("rule_id", "")),
         )

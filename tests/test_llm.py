@@ -12,10 +12,10 @@ import pytest
 from strata.llm.client import LLMClient, LLMRequest, LLMResponse, LLMTokenUsage
 from strata.llm.fake import FakeLLMClient, request_hash
 from strata.llm.providers import (
+    PROVIDER_REGISTRY,
     AnthropicClient,
     LocalOpenAIClient,
     OpenAIClient,
-    PROVIDER_REGISTRY,
     get_provider_class,
 )
 

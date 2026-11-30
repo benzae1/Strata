@@ -1,17 +1,8 @@
-# Strata Improvement Backlog
+# Historical Strata Improvement Backlog
 
-This document collects concrete ways to improve Strata beyond its current MVP.
-It intentionally mixes vertical product work with horizontal platform work,
-refactoring, quality engineering, and documentation.
-
-The backlog was reviewed against commit `9337dc1`. At that point Strata has four
-built-in extractors, two graph adapters, two analysis agents, CLI/API/UI surfaces,
-optional LLM assistance, and 227 test functions. The suggestions below are not
-commitments; they are candidate work that can be selected according to the next
-product goal.
-
-For a file-oriented division of I01-I11 across four engineers, see the
-[four-person execution plan](four-person-plan-i01-i11.md).
+This backlog reflects the state of Strata at commit `9337dc1`. The descriptions
+and proposed work are retained for historical reference. See the
+[README](../README.md#current-capabilities) for current capabilities.
 
 ## How to read this backlog
 

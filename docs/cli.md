@@ -21,7 +21,7 @@ scripts\install-windows.cmd --extras dev,llm-openai
 ```
 
 This performs a user-scoped editable install, adds the user Scripts directory to
- your persistent PATH, and updates the current `cmd.exe` session too.
+your persistent PATH, and updates the current `cmd.exe` session too.
 
 ### Manual install
 
@@ -33,26 +33,17 @@ python -m pip install -e ".[llm-openai]"
 
 ## Quickstart
 
-Use the plain-text quickstart if `--help` formatting is awkward in your shell:
+The [README quickstart](../README.md#quickstart) includes a config you can run
+against the Strata checkout. For plain-text command help, run:
 
 ```bash
 strata help
 ```
 
-Typical first-run flow:
-
-```bash
-strata init
-strata config validate --config strata.yml
-strata ingest --config strata.yml
-strata run all --config strata.yml
-strata findings list --store-path .strata/findings.json
-strata ui --config strata.yml --findings-store-path .strata/findings.json
-```
-
 ## Create a config
 
-Write the default starter config:
+Generate the starter config, then set the repository and incident paths
+to match your project. Set `incidents: []` if you have no incident files.
 
 ```bash
 strata init
@@ -197,3 +188,20 @@ On Windows, the one-step installer is the recommended fix:
 ```cmd
 scripts\install-windows.cmd
 ```
+
+## Exit Codes
+
+| Command | Code | Meaning |
+|---|---|---|
+| `run ...` | 0 | Completed, or skipped because the agent is disabled |
+| `run ...` | 1 | At least one agent failed |
+| `run ...` | 3 | Findings were saved, but a requested LLM phase failed |
+| `check` | 0 | No untriaged finding at or above `--minimum-severity` |
+| `check` | 1 | At least one violation |
+| `check` | 2 | No findings store; run the agents first |
+
+Invalid options or configuration exit with 2.
+
+`check` skips findings triaged as `false_positive`, `accepted_risk`, or `ignored` until the
+decision expires or the finding becomes more severe than when it was triaged. Triage
+decisions stay attached when a finding's measurements change or it disappears and returns.

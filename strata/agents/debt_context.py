@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from strata.graph.models import EdgeQuery, GraphEdge, GraphNode, NodeQuery
+from strata.agents.related_tests import RepositoryTests, build_test_index
+from strata.graph.models import GraphEdge, GraphNode
 from strata.graph.store import GraphStore
 
 
@@ -16,6 +17,8 @@ class _GraphDebtContext:
     edges_by_type: dict[str, tuple[GraphEdge, ...]]
     incoming_edges_by_target: dict[str, tuple[GraphEdge, ...]]
     outgoing_edges_by_source: dict[str, tuple[GraphEdge, ...]]
+    tests_by_repository: dict[str, RepositoryTests]
+    incidents_known: bool
 
     @classmethod
     def from_store(
@@ -43,26 +46,23 @@ class _GraphDebtContext:
                 [],
             ).append(edge)
 
+        outgoing_edges = {
+            node_id: tuple(sorted(edges, key=_edge_sort_key)) for node_id, edges in outgoing.items()
+        }
+
         return cls(
             nodes_by_id=nodes,
             edges_by_type={
-                edge_type: tuple(
-                    sorted(edges, key=_edge_sort_key)
-                )
+                edge_type: tuple(sorted(edges, key=_edge_sort_key))
                 for edge_type, edges in edges_by_type.items()
             },
             incoming_edges_by_target={
-                node_id: tuple(
-                    sorted(edges, key=_edge_sort_key)
-                )
+                node_id: tuple(sorted(edges, key=_edge_sort_key))
                 for node_id, edges in incoming.items()
             },
-            outgoing_edges_by_source={
-                node_id: tuple(
-                    sorted(edges, key=_edge_sort_key)
-                )
-                for node_id, edges in outgoing.items()
-            },
+            outgoing_edges_by_source=outgoing_edges,
+            tests_by_repository=build_test_index(nodes, outgoing_edges),
+            incidents_known=any(node.node_type == "Incident" for node in nodes.values()),
         )
 
     def get_node(self, node_id: str) -> GraphNode | None:
@@ -86,11 +86,7 @@ class _GraphDebtContext:
         if edge_type is None:
             return edges
 
-        return tuple(
-            edge
-            for edge in edges
-            if edge.edge_type == edge_type
-        )
+        return tuple(edge for edge in edges if edge.edge_type == edge_type)
 
     def outgoing(
         self,
@@ -108,11 +104,7 @@ class _GraphDebtContext:
         if edge_type is None:
             return edges
 
-        return tuple(
-            edge
-            for edge in edges
-            if edge.edge_type == edge_type
-        )
+        return tuple(edge for edge in edges if edge.edge_type == edge_type)
 
 
 def _edge_sort_key(
@@ -127,10 +119,10 @@ def _edge_sort_key(
 
 
 def _all_nodes(store: GraphStore) -> list[GraphNode]:
-    """Return the deterministic, bounded context used by debt scoring."""
+    """Return every node; a partial context would silently change debt scores."""
 
-    return list(store.query_nodes(NodeQuery(limit=1000)).nodes)
+    return store.list_nodes()
 
 
 def _all_edges(store: GraphStore) -> list[GraphEdge]:
-    return list(store.query_edges(EdgeQuery(limit=1000)).edges)
+    return store.list_edges()

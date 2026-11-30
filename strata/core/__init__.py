@@ -4,7 +4,12 @@ from strata.core.agents import AgentContext, AgentRunRecord
 from strata.core.events import CanonicalEvent
 from strata.core.extractors import ExtractorResult
 from strata.core.findings import EvidenceItem, Finding, FindingReference, Recommendation, Severity
-from strata.core.graph import GraphEdgeMutation, GraphMutationBatch, GraphNodeMutation, SnapshotScope
+from strata.core.graph import (
+    GraphEdgeMutation,
+    GraphMutationBatch,
+    GraphNodeMutation,
+    SnapshotScope,
+)
 from strata.core.references import GraphEdgeReference, GraphNodeReference
 
 __all__ = [

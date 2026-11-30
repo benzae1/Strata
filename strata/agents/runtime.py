@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from strata.agents.debt import OwnershipWeightedDebtAgent
 from strata.agents.hybrid import HybridAgent
 from strata.agents.security import DeterministicSecurityCandidateAgent
 from strata.config.models import AgentsConfig, DebtAgentConfig, SecurityAgentConfig, StrataConfig
 from strata.core.findings import Finding
+from strata.diagnostics.models import Diagnostic, DiagnosticSeverity
 from strata.graph.store import GraphStore
 from strata.llm.factory import build_llm_client
 
@@ -31,7 +32,23 @@ def get_agent_class(agent_name: str) -> type[HybridAgent]:
         return _HYBRID_AGENT_CLASSES[agent_name]
     except KeyError as exc:
         supported = ", ".join(supported_agent_names())
-        raise ValueError(f"Unsupported agent: {agent_name}. Supported agents: {supported}.") from exc
+        raise ValueError(
+            f"Unsupported agent: {agent_name}. Supported agents: {supported}."
+        ) from exc
+
+
+@dataclass(frozen=True, slots=True)
+class AgentOutcome:
+    """Findings plus the diagnostics that explain how they were produced."""
+
+    findings: tuple[Finding, ...]
+    diagnostics: tuple[Diagnostic, ...] = ()
+
+    @property
+    def degraded(self) -> bool:
+        """Return whether a requested phase failed and deterministic output was used."""
+
+        return any(item.severity is DiagnosticSeverity.ERROR for item in self.diagnostics)
 
 
 def run_named_agent(
@@ -41,13 +58,32 @@ def run_named_agent(
     config: StrataConfig,
     use_llm: bool | None = None,
 ) -> tuple[Finding, ...]:
+    """Run a registered agent and return only its findings."""
+
+    return run_agent_with_diagnostics(
+        agent_name, graph_store=graph_store, config=config, use_llm=use_llm
+    ).findings
+
+
+def run_agent_with_diagnostics(
+    agent_name: str,
+    *,
+    graph_store: GraphStore,
+    config: StrataConfig,
+    use_llm: bool | None = None,
+) -> AgentOutcome:
     """Instantiate and run a registered hybrid agent with optional LLM override."""
 
     agent_class = get_agent_class(agent_name)
     effective_config = _effective_config_for_agent(config, agent_name=agent_name, use_llm=use_llm)
-    llm_client = build_llm_client(effective_config.llm) if _should_build_llm(use_llm, effective_config, agent_name) else None
+    llm_client = (
+        build_llm_client(effective_config.llm)
+        if _should_build_llm(use_llm, effective_config, agent_name)
+        else None
+    )
     agent = agent_class(llm=llm_client)
-    return agent.run(graph_store=graph_store, config=effective_config)
+    findings = agent.run(graph_store=graph_store, config=effective_config)
+    return AgentOutcome(findings=findings, diagnostics=agent.diagnostics)
 
 
 def _should_build_llm(use_llm: bool | None, config: StrataConfig, agent_name: str) -> bool:
@@ -100,5 +136,7 @@ def _replace_agent_llm_config(config: DebtAgentConfig, *, enabled: bool) -> Debt
     return replace(config, llm=replace(config.llm, enabled=enabled))
 
 
-def _replace_security_llm_config(config: SecurityAgentConfig, *, enabled: bool) -> SecurityAgentConfig:
+def _replace_security_llm_config(
+    config: SecurityAgentConfig, *, enabled: bool
+) -> SecurityAgentConfig:
     return replace(config, llm=replace(config.llm, enabled=enabled))

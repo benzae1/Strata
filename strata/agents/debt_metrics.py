@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from pathlib import PurePosixPath
+from datetime import UTC, datetime, timedelta
 
 from strata.agents.debt_context import _GraphDebtContext
+from strata.core.languages import is_test_path
 from strata.graph.models import GraphNode
 
 
@@ -26,6 +26,11 @@ class _FileDebtMetrics:
     churn_window_days: int | None
     contributor_count: int | None
     primary_owner_share: float | None
+    window_commit_count: int
+    owner_commit_share: float | None
+    max_cyclomatic: int | None
+    max_cognitive: int | None
+    incidents_known: bool
     direct_test_count: int
     nearby_test_count: int
     related_incident_ids: tuple[str, ...]
@@ -44,15 +49,9 @@ def _collect_file_metrics(
         "path",
         file_node.node_id,
     )
-    line_count = _optional_int(
-        file_node.properties.get("line_count")
-    )
-    churn_commit_count = _optional_int(
-        file_node.properties.get("churn_commit_count")
-    )
-    churn_window_days = _optional_int(
-        file_node.properties.get("churn_window_days")
-    )
+    line_count = _optional_int(file_node.properties.get("line_count"))
+    churn_commit_count = _optional_int(file_node.properties.get("churn_commit_count"))
+    churn_window_days = _optional_int(file_node.properties.get("churn_window_days"))
 
     module_ids = tuple(
         edge.target_id
@@ -60,10 +59,7 @@ def _collect_file_metrics(
             file_node.node_id,
             edge_type="CONTAINS",
         )
-        if (
-            target := context.get_node(edge.target_id)
-        ) is not None
-        and target.node_type == "Module"
+        if (target := context.get_node(edge.target_id)) is not None and target.node_type == "Module"
     )
 
     function_count = 0
@@ -73,9 +69,7 @@ def _collect_file_metrics(
     for module_id in module_ids:
         for edge in context.outgoing(module_id):
             if edge.edge_type == "CONTAINS":
-                target_node = context.get_node(
-                    edge.target_id
-                )
+                target_node = context.get_node(edge.target_id)
                 if target_node is None:
                     continue
 
@@ -105,34 +99,21 @@ def _collect_file_metrics(
         ):
             author_counter[authored_edge.source_id] += 1
 
-    contributor_count = (
-        len(author_counter)
-        if author_counter
-        else None
-    )
+    contributor_count = len(author_counter) if author_counter else None
 
     primary_owner_share = None
 
     if author_counter:
-        primary_owner_share = (
-            max(author_counter.values())
-            / sum(author_counter.values())
-        )
+        primary_owner_share = max(author_counter.values()) / sum(author_counter.values())
 
-    repository_test_files = [
-        node
-        for node in context.nodes_by_id.values()
-        if node.node_type == "File"
-        and node.properties.get("repository_id")
-        == repository_id
-        and _is_test_file(node)
+    module_paths = [
+        module.properties.get("module_path", "")
+        for module_id in module_ids
+        if (module := context.get_node(module_id)) is not None
     ]
-
+    tests = context.tests_by_repository.get(repository_id)
     direct_test_count, nearby_test_count = (
-        _count_related_tests(
-            file_node,
-            repository_test_files,
-        )
+        tests.count_for(repository_path, module_paths) if tests is not None else (0, 0)
     )
 
     service_id = _resolve_repository_service_id(
@@ -145,9 +126,7 @@ def _collect_file_metrics(
     if service_id is not None:
         service_node = context.get_node(service_id)
         if service_node is not None:
-            service_name = service_node.properties.get(
-                "name"
-            )
+            service_name = service_node.properties.get("name")
 
     related_incident_ids = _collect_related_incidents(
         file_node=file_node,
@@ -173,14 +152,8 @@ def _collect_file_metrics(
 
     is_critical_path = None
 
-    if (
-        capability_count is not None
-        or recent_incident_count > 0
-    ):
-        is_critical_path = bool(
-            (capability_count or 0) > 0
-            or recent_incident_count > 0
-        )
+    if capability_count is not None or recent_incident_count > 0:
+        is_critical_path = bool((capability_count or 0) > 0 or recent_incident_count > 0)
 
     return _FileDebtMetrics(
         file_node=file_node,
@@ -196,6 +169,11 @@ def _collect_file_metrics(
         churn_window_days=churn_window_days,
         contributor_count=contributor_count,
         primary_owner_share=primary_owner_share,
+        window_commit_count=author_counter.total(),
+        owner_commit_share=_owner_commit_share(service_id, author_counter, context),
+        max_cyclomatic=_optional_int(file_node.properties.get("max_cyclomatic")),
+        max_cognitive=_optional_int(file_node.properties.get("max_cognitive")),
+        incidents_known=context.incidents_known,
         direct_test_count=direct_test_count,
         nearby_test_count=nearby_test_count,
         related_incident_ids=related_incident_ids,
@@ -207,18 +185,27 @@ def _collect_file_metrics(
 
 
 def _is_test_file(file_node: GraphNode) -> bool:
-    path = file_node.properties.get(
-        "path",
-        "",
-    ).lower()
-    name = PurePosixPath(path).name
+    return is_test_path(file_node.properties.get("path", ""))
 
-    return (
-        "/tests/" in f"/{path}/"
-        or name.startswith("test_")
-        or name.endswith("_test.py")
-        or name.endswith("_spec.py")
-    )
+
+def _owner_commit_share(
+    service_id: str | None,
+    commits_by_author: Counter[str],
+    context: _GraphDebtContext,
+) -> float | None:
+    """Return the share of commits by members of the declared owning team."""
+
+    if service_id is None or not commits_by_author:
+        return None
+    members = {
+        member_edge.source_id
+        for owner_edge in context.incoming(service_id, edge_type="OWNS")
+        for member_edge in context.incoming(owner_edge.source_id, edge_type="SUPPORTS")
+    }
+    if not members:
+        return None
+    owned = sum(count for author, count in commits_by_author.items() if author in members)
+    return owned / commits_by_author.total()
 
 
 def _resolve_repository_service_id(
@@ -231,48 +218,10 @@ def _resolve_repository_service_id(
     ):
         target_node = context.get_node(edge.target_id)
 
-        if (
-            target_node is not None
-            and target_node.node_type == "Service"
-        ):
+        if target_node is not None and target_node.node_type == "Service":
             return target_node.node_id
 
     return None
-
-
-def _count_related_tests(
-    file_node: GraphNode,
-    repository_test_files: list[GraphNode],
-) -> tuple[int, int]:
-    file_path = PurePosixPath(
-        file_node.properties.get("path", "")
-    )
-    file_stem = file_path.stem.replace("_", "")
-
-    direct = 0
-    nearby = 0
-
-    for test_node in repository_test_files:
-        test_path = PurePosixPath(
-            test_node.properties.get("path", "")
-        )
-        test_stem = test_path.stem.replace("_", "")
-
-        shared_parent = (
-            test_path.parent == file_path.parent
-        )
-        mentions_file = (
-            bool(file_stem)
-            and file_stem in test_stem
-        )
-
-        if shared_parent or mentions_file:
-            nearby += 1
-
-        if mentions_file:
-            direct += 1
-
-    return direct, nearby
 
 
 def _collect_related_incidents(
@@ -318,21 +267,12 @@ def _count_recent_incidents(
         if incident_node is None:
             continue
 
-        timestamp_value = incident_node.properties.get(
-            "timestamp"
-        )
+        timestamp_value = incident_node.properties.get("timestamp")
 
         if timestamp_value is None:
             continue
 
-        incident_timestamps.append(
-            datetime.fromisoformat(
-                timestamp_value.replace(
-                    "Z",
-                    "+00:00",
-                )
-            )
-        )
+        incident_timestamps.append(parse_timestamp(timestamp_value))
 
     if not incident_timestamps:
         return 0
@@ -340,11 +280,7 @@ def _count_recent_incidents(
     newest = max(incident_timestamps)
     cutoff = newest - timedelta(days=90)
 
-    return sum(
-        1
-        for value in incident_timestamps
-        if value >= cutoff
-    )
+    return sum(1 for value in incident_timestamps if value >= cutoff)
 
 
 def _count_service_capabilities(
@@ -360,9 +296,7 @@ def _count_service_capabilities(
             service_id,
             edge_type="IMPLEMENTS",
         )
-        if (
-            target := context.get_node(edge.target_id)
-        ) is not None
+        if (target := context.get_node(edge.target_id)) is not None
         and target.node_type == "Capability"
     ]
 
@@ -382,13 +316,18 @@ def _count_service_dependents(
             service_id,
             edge_type="IMPLEMENTS",
         )
-        if (
-            source := context.get_node(edge.source_id)
-        ) is not None
+        if (source := context.get_node(edge.source_id)) is not None
         and source.node_type == "Repository"
     ]
 
     return len(dependent_repositories)
+
+
+def parse_timestamp(value: str) -> datetime:
+    """Parse an ISO timestamp, reading values without an offset as UTC."""
+
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
 def _optional_int(

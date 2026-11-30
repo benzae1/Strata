@@ -11,7 +11,6 @@ from strata.llm.cache import AuditEntry, BudgetExceededError, CachingLLMClient
 from strata.llm.client import LLMRequest, LLMResponse, LLMTokenUsage
 from strata.llm.fake import FakeLLMClient, request_hash
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -272,7 +271,9 @@ def test_audit_log_written_to_file(tmp_path: Path) -> None:
     client.complete(req)  # cache hit
 
     assert audit_file.is_file()
-    lines = [l for l in audit_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+    lines = [
+        line for line in audit_file.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
     assert len(lines) == 2
     entry0 = json.loads(lines[0])
     entry1 = json.loads(lines[1])

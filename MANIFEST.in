@@ -1,0 +1,3 @@
+recursive-include docs *.md
+include scripts/check.py scripts/install-windows.cmd
+recursive-include tests *.py

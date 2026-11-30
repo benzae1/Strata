@@ -47,7 +47,7 @@ class FakeLLMClient(LLMClient):
             ) from exc
 
     @classmethod
-    def load_fixtures(cls, path: Path) -> "FakeLLMClient":
+    def load_fixtures(cls, path: Path) -> FakeLLMClient:
         """Load canned responses from a cache/record JSON file written by CachingLLMClient."""
         from strata.llm.cache import _load_json_file, response_from_dict
 

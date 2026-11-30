@@ -29,9 +29,11 @@ from strata.agents.hybrid import (
 from strata.agents.security import (
     DeterministicSecurityCandidateAgent,
     SecuritySignalSet,
-    SignalScore as SecuritySignalScore,
     WeightedSecurityScore,
     calculate_weighted_security_score,
+)
+from strata.agents.security import (
+    SignalScore as SecuritySignalScore,
 )
 
 __all__ = [

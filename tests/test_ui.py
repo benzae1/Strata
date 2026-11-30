@@ -12,9 +12,8 @@ from strata.api.app import create_app
 from strata.api.services import ApiService, MissingFindingError
 from strata.core.findings import EvidenceItem, Finding, Recommendation, Severity
 from strata.core.references import GraphNodeReference
-from strata.graph.models import GraphStats
 from strata.graph import AgentRunRecord
-
+from strata.graph.models import GraphStats
 
 # ---------------------------------------------------------------------------
 # Helpers

@@ -28,6 +28,13 @@ class IncidentMetadataExtractor:
     def __init__(self) -> None:
         self._warnings: tuple[str, ...] = ()
         self._diagnostics: tuple[Diagnostic, ...] = ()
+        self._incomplete = False
+
+    @property
+    def incomplete(self) -> bool:
+        """Return whether a configured source could not be read."""
+
+        return self._incomplete
 
     @property
     def warnings(self) -> tuple[str, ...]:
@@ -44,6 +51,7 @@ class IncidentMetadataExtractor:
     def extract(self, context: ExtractContext) -> list[CanonicalEvent]:
         warnings: list[str] = []
         diagnostics: list[Diagnostic] = []
+        incomplete = False
         events: list[CanonicalEvent] = []
         seen: set[tuple[str, str, tuple[tuple[str, str], ...]]] = set()
 
@@ -78,6 +86,7 @@ class IncidentMetadataExtractor:
             source_path = incident_source.path
 
             if not source_path.is_file():
+                incomplete = True
                 message = f"Incident source file does not exist: {source_path}"
                 warnings.append(message)
                 diagnostics.append(
@@ -99,7 +108,8 @@ class IncidentMetadataExtractor:
 
             try:
                 raw_records = self._load_records(source_path)
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
+                incomplete = True
                 message = str(exc)
                 warnings.append(message)
                 diagnostics.append(
@@ -208,6 +218,7 @@ class IncidentMetadataExtractor:
                         ),
                     )
 
+        self._incomplete = incomplete
         self._warnings = tuple(warnings)
         self._diagnostics = tuple(diagnostics)
 

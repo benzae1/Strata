@@ -13,29 +13,39 @@ from strata.agents.security.signals import (
 )
 from strata.config.models import StrataConfig
 from strata.core.findings import EvidenceItem, Finding, Recommendation, Severity
+from strata.core.languages import name_tokens
 from strata.core.references import GraphNodeReference
 from strata.graph.models import GraphNode
 
-_SENSITIVE_RESOURCE_KEYWORDS = (
+_AUTH_KEYWORDS = (
     "auth",
+    "authn",
+    "authz",
+    "authentication",
+    "authorization",
+    "oauth",
+    "oauth2",
+    "sso",
+)
+_SENSITIVE_RESOURCE_KEYWORDS = (
+    *_AUTH_KEYWORDS,
     "credential",
     "database",
     "db",
     "kms",
     "key",
     "mysql",
-    "oauth",
     "password",
     "permission",
     "postgres",
+    "postgresql",
     "redis",
     "secret",
-    "sso",
     "token",
     "vault",
 )
 _SENSITIVE_PATH_KEYWORDS = (
-    "auth",
+    *_AUTH_KEYWORDS,
     "crypto",
     "credential",
     "permission",
@@ -43,13 +53,14 @@ _SENSITIVE_PATH_KEYWORDS = (
     "token",
 )
 _UNSAFE_IMPORT_KEYWORDS = (
+    "dill",
     "marshal",
     "pickle",
     "subprocess",
     "telnetlib",
 )
 _SECURITY_INHERITANCE_KEYWORDS = (
-    "auth",
+    *_AUTH_KEYWORDS,
     "credential",
     "permission",
     "policy",
@@ -86,6 +97,11 @@ def _evaluate_file_candidate(
     import_signal, import_evidence = _unsafe_import_signal(file_node, context)
     inheritance_signal, inheritance_evidence = _risky_inheritance_signal(
         file_node, context)
+
+    # Declared dependency names describe the service, not this file. Without anything
+    # in the file itself they would flag every file of the service alike.
+    if not (churn_evidence or import_evidence or inheritance_evidence):
+        return None
 
     signals = SecuritySignalSet(
         sensitive_dependency=dependency_signal,
@@ -138,6 +154,7 @@ def _evaluate_file_candidate(
     confidence = min(0.20 + (weighted.score * 0.25), 0.45)
     finding = Finding.create(
         agent_name="security",
+        rule_id="review-candidate",
         title=f"Security review candidate: {file_node.properties.get('path', file_node.node_id)}",
         severity=severity,
         confidence=confidence,
@@ -157,7 +174,7 @@ def _evaluate_file_candidate(
                 priority="medium",
             ),
         ),
-        created_at=_finding_created_at(file_node),
+        created_at=_finding_created_at(file_node, context),
     )
     return _SecurityCandidateRecord(finding=finding, score=weighted.score)
 
@@ -416,8 +433,11 @@ def _contained_nodes(
 
 
 def _keyword_matches(value: str, keywords: tuple[str, ...]) -> tuple[str, ...]:
-    normalized = value.lower()
-    return tuple(keyword for keyword in keywords if keyword in normalized)
+    # Whole words only: "monkey" is not a key and "author" is not auth.
+    tokens = set(name_tokens(value))
+    return tuple(
+        keyword for keyword in keywords if keyword in tokens or f"{keyword}s" in tokens
+    )
 
 
 def _node_reference(node: GraphNode) -> GraphNodeReference:
@@ -438,11 +458,13 @@ def _int_property(node: GraphNode, key: str) -> int | None:
         return None
 
 
-def _finding_created_at(file_node: GraphNode) -> datetime:
-    timestamp = file_node.properties.get("updated_at")
-    if timestamp is not None:
-        try:
-            return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-        except ValueError:
-            pass
-    return datetime(2026, 1, 1, tzinfo=UTC)
+def _finding_created_at(file_node: GraphNode, context: _GraphSecurityContext) -> datetime:
+    """Return the latest known change to the file, or the epoch without history."""
+
+    timestamps = [
+        datetime.fromisoformat(commit.properties["authored_at"].replace("Z", "+00:00"))
+        for edge in context.incoming(file_node.node_id, "TOUCHED")
+        if (commit := context.get_node(edge.source_id)) is not None
+        and "authored_at" in commit.properties
+    ]
+    return max(timestamps, default=datetime.fromtimestamp(0, UTC))

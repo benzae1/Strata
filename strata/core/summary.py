@@ -10,12 +10,11 @@ Provides:
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Iterable, Mapping
 
 from strata.core.findings import Finding
 from strata.core.history import FindingHistoryRecord, FindingLifecycle
-
 
 # ----------------------------------------------------------------------
 # Grouping by lifecycle

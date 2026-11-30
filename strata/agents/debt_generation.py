@@ -44,12 +44,19 @@ class _GeneratedFindingPayload:
     recommendations: tuple[_GeneratedRecommendationPayload, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _GenerationSlice:
+    file_findings: tuple[dict[str, object], ...]
+    related_nodes: dict[str, dict[str, str]]
+    allowed_node_ids: frozenset[str]
+
+
 def _build_generation_slice(
     *,
     deterministic: tuple[Finding, ...],
     context: _GraphDebtContext,
     max_findings: int,
-) -> dict[str, object]:
+) -> _GenerationSlice:
     selected_findings = deterministic[: max(
         1, min(len(deterministic), max_findings))]
     allowed_node_ids: set[str] = set()
@@ -93,13 +100,11 @@ def _build_generation_slice(
             "summary": node.properties.get("summary", ""),
         }
 
-    signature = "|".join(sorted(allowed_node_ids))
-    return {
-        "file_findings": tuple(file_findings),
-        "related_nodes": related_nodes,
-        "allowed_node_ids": frozenset(allowed_node_ids),
-        "signature": signature,
-    }
+    return _GenerationSlice(
+        file_findings=tuple(file_findings),
+        related_nodes=related_nodes,
+        allowed_node_ids=frozenset(allowed_node_ids),
+    )
 
 
 def _collect_neighbor_node_ids(node_id: str, context: _GraphDebtContext) -> set[str]:
@@ -137,16 +142,16 @@ def _collect_neighbor_node_ids(node_id: str, context: _GraphDebtContext) -> set[
 
 def _build_generation_request(
     *,
-    graph_slice: dict[str, object],
+    graph_slice: _GenerationSlice,
     model_id: str,
     max_tokens: int,
     prompt_version: str,
     max_findings: int,
 ) -> LLMRequest:
     user_payload = {
-        "file_findings": graph_slice["file_findings"],
-        "related_nodes": graph_slice["related_nodes"],
-        "allowed_node_ids": sorted(graph_slice["allowed_node_ids"]),
+        "file_findings": graph_slice.file_findings,
+        "related_nodes": graph_slice.related_nodes,
+        "allowed_node_ids": sorted(graph_slice.allowed_node_ids),
     }
     return LLMRequest(
         system_prompt=(
@@ -373,8 +378,7 @@ def _build_generated_finding(
     prompt_version: str,
     confidence_cap: float,
     graph_context: _GraphDebtContext,
-    graph_slice_signature: str,
-    finding_index: int,
+    occurrence: int,
 ) -> Finding | None:
     affected_nodes = tuple(
         _node_reference_from_graph(node_id, graph_context)
@@ -410,10 +414,15 @@ def _build_generated_finding(
     finding = Finding(
         finding_id=llm_finding_id(
             agent_name="debt",
-            graph_slice_signature=f"{graph_slice_signature}|generated-slot:{finding_index}",
+            # Neither model output order nor unrelated graph changes may move triage
+            # decisions to another finding, so only the affected nodes count.
+            graph_slice_signature="|".join(
+                (*sorted(payload.affected_node_ids), f"occurrence:{occurrence}")
+            ),
             prompt_version=prompt_version,
         ),
         agent_name="debt",
+        rule_id="llm-generated",
         title=payload.title,
         severity=payload.severity,
         confidence=cap_confidence(payload.confidence, confidence_cap),

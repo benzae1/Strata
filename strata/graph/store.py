@@ -27,8 +27,13 @@ class GraphStore(Protocol):
     def replace_snapshot(self, scope: SnapshotScope, batch: GraphMutationBatch) -> None:
         """Atomically replace the entities observed for one source."""
 
-    def replace_snapshots(self, replacements: Sequence[tuple[SnapshotScope, GraphMutationBatch]]) -> None:
+    def replace_snapshots(
+        self, replacements: Sequence[tuple[SnapshotScope, GraphMutationBatch]]
+    ) -> None:
         """Atomically replace a set of source snapshots."""
+
+    def read_snapshot(self, source: str) -> tuple[tuple[GraphNode, ...], tuple[GraphEdge, ...]]:
+        """Return the nodes and edges currently owned by one source."""
 
     def query_nodes(self, query: NodeQuery) -> GraphPage: ...
 

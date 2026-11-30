@@ -123,7 +123,7 @@ def _extract_structured_payload(
 
 def _try_parse_json(text: str) -> JSONValue | None:
     try:
-        parsed = json.loads(text)
+        parsed: JSONValue = json.loads(text)
     except json.JSONDecodeError:
         return None
     return parsed

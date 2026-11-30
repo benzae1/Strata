@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Strata builds a multi-layer graph of software systems and runs agent-based analysis over that graph."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Proprietary" }
+license = "LicenseRef-Proprietary"
 authors = [
   { name = "Strata" }
 ]
@@ -39,6 +39,9 @@ llm = [
   "anthropic>=0.116,<1.0",
   "openai>=1.99,<2.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/benzae1/Strata"
 
 [project.scripts]
 strata = "strata.cli.main:main"

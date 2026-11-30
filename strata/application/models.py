@@ -12,6 +12,8 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"
     SKIPPED = "skipped"
     FAILED = "failed"
+    # Findings are valid, but a requested LLM phase failed.
+    DEGRADED = "degraded"
 
 
 @dataclass(frozen=True, slots=True)

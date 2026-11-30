@@ -10,10 +10,11 @@ from strata.config.models import (
     ExtractorsConfig,
     GitExtractorConfig,
     GraphStoreConfig,
+    SarifReportConfig,
 )
 
 
-def parse_extractors(raw: Any) -> ExtractorsConfig:
+def parse_extractors(raw: Any, *, config_dir: Path) -> ExtractorsConfig:
     """Parse extractor configuration."""
 
     if not isinstance(raw, Mapping):
@@ -23,7 +24,7 @@ def parse_extractors(raw: Any) -> ExtractorsConfig:
 
     _reject_unknown_keys(
         raw,
-        {"git"},
+        {"git", "sarif"},
         context="extractors",
     )
 
@@ -62,8 +63,29 @@ def parse_extractors(raw: Any) -> ExtractorsConfig:
                 "strict_paths",
                 default=False,
             ),
-        )
+        ),
+        sarif=_parse_sarif(raw.get("sarif", []), config_dir=config_dir),
     )
+
+
+def _parse_sarif(raw: Any, *, config_dir: Path) -> tuple[SarifReportConfig, ...]:
+    if not isinstance(raw, list):
+        raise ValueError("extractors.sarif must be a list if provided.")
+    reports: list[SarifReportConfig] = []
+    for item in raw:
+        if not isinstance(item, Mapping):
+            raise ValueError("extractors.sarif[] must be a mapping.")
+        _reject_unknown_keys(item, {"repository", "path"}, context="extractors.sarif[]")
+        repository, path = item.get("repository"), item.get("path")
+        if not isinstance(repository, str) or not isinstance(path, str):
+            raise ValueError("extractors.sarif[] requires string 'repository' and 'path'.")
+        reports.append(
+            SarifReportConfig(
+                repository=repository,
+                path=_resolve_relative_path(path, config_dir=config_dir),
+            )
+        )
+    return tuple(reports)
 
 
 def parse_graph_store(

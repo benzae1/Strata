@@ -8,10 +8,10 @@ import os
 import subprocess
 import sys
 import sysconfig
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
-if os.name == "nt":
+if sys.platform == "win32":
     import winreg
 
 
@@ -44,44 +44,44 @@ def install_editable(*, repo_root: Path, extras: Sequence[str]) -> None:
 def ensure_user_path_contains(path_entry: Path) -> bool:
     """Persist the given entry in the current user's PATH on Windows."""
 
-    if os.name != "nt":
-        raise RuntimeError("Windows PATH persistence is only supported on Windows.")
-
-    normalized_entry = str(path_entry)
-    with winreg.OpenKey(  # type: ignore[name-defined]
-        winreg.HKEY_CURRENT_USER,  # type: ignore[name-defined]
-        "Environment",
-        0,
-        winreg.KEY_READ | winreg.KEY_WRITE,  # type: ignore[name-defined]
-    ) as key:
-        try:
-            current_value, value_type = winreg.QueryValueEx(key, "Path")  # type: ignore[name-defined]
-        except FileNotFoundError:
-            current_value = ""
-            value_type = winreg.REG_EXPAND_SZ  # type: ignore[name-defined]
-
-        current_parts = [part for part in str(current_value).split(";") if part]
-        normalized_parts = {part.casefold() for part in current_parts}
-        if normalized_entry.casefold() in normalized_parts:
-            return False
-
-        updated_parts = current_parts + [normalized_entry]
-        winreg.SetValueEx(  # type: ignore[name-defined]
-            key,
-            "Path",
+    if sys.platform == "win32":
+        normalized_entry = str(path_entry)
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            "Environment",
             0,
-            value_type,
-            ";".join(updated_parts),
-        )
+            winreg.KEY_READ | winreg.KEY_WRITE,
+        ) as key:
+            try:
+                current_value, value_type = winreg.QueryValueEx(key, "Path")
+            except FileNotFoundError:
+                current_value = ""
+                value_type = winreg.REG_EXPAND_SZ
 
-    _broadcast_environment_change()
-    return True
+            current_parts = [part for part in str(current_value).split(";") if part]
+            normalized_parts = {part.casefold() for part in current_parts}
+            if normalized_entry.casefold() in normalized_parts:
+                return False
+
+            updated_parts = current_parts + [normalized_entry]
+            winreg.SetValueEx(
+                key,
+                "Path",
+                0,
+                value_type,
+                ";".join(updated_parts),
+            )
+
+        _broadcast_environment_change()
+        return True
+    else:
+        raise RuntimeError("Windows PATH persistence is only supported on Windows.")
 
 
 def _broadcast_environment_change() -> None:
     """Notify Windows that environment variables changed."""
 
-    if os.name != "nt":
+    if sys.platform != "win32":
         return
     user32 = ctypes.windll.user32
     user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, 0)

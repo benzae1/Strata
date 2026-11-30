@@ -54,6 +54,7 @@ class ExampleHighDependencyAgent:
             findings.append(
                 Finding.create(
                     agent_name=self.name,
+                    rule_id="high-dependency-count",
                     title=f"{service_name} has {dep_count} declared dependencies",
                     severity=Severity.MEDIUM,
                     confidence=0.80,

@@ -1,4 +1,16 @@
 AGENTS.md
+.DS_Store
+.aws/
+.code-review-graph/
+.env
+.env.*
+!.env.example
+.venv/
+/.coverage
+/build/
+/dist/
+/htmlcov/
+/strata.yml
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/

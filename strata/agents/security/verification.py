@@ -179,6 +179,7 @@ def _apply_verification_payload(
 
     return Finding(
         finding_id=candidate.finding_id,
+        rule_id=candidate.rule_id,
         agent_name=candidate.agent_name,
         title=candidate.title,
         severity=severity,
@@ -355,8 +356,12 @@ def _validate_verification_payload(payload: JSONValue | None) -> _VerificationPa
         summary = raw_fix.get("summary")
         action = raw_fix.get("action")
         priority = raw_fix.get("priority")
-        if not all(isinstance(value, str) and value.strip() for value in (summary, action, priority)
-                   ):
+        if (
+            not isinstance(summary, str)
+            or not isinstance(action, str)
+            or not isinstance(priority, str)
+            or not (summary.strip() and action.strip() and priority.strip())
+        ):
             raise ValueError(
                 "Security verification fix fields must be non-empty strings."
             )

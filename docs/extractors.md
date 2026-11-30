@@ -30,7 +30,28 @@ class Extractor(Protocol):
 | `ConfigExtractor` | `strata.yml` system, service, team, capability config | Repositories, services, teams, ownership, capabilities, dependencies |
 | `GitRepositoryExtractor` | Local Git history | Commits, authors, touched files, file churn |
 | `CodeStructureExtractor` | Local Python files | Files, modules, imports, functions, classes, calls, inheritance |
+| `SarifExtractor` | SARIF reports | Security signals from external tools |
 | `IncidentMetadataExtractor` | JSON or CSV incident files | Incidents and incident links to services, repositories, and files |
+
+## File Selection
+
+Inside a Git work tree the code and Git extractors scan tracked and untracked files that
+are not ignored by `.gitignore`. Elsewhere they walk the directory. Symlinks and default
+tool directories such as `node_modules` and `.mypy_cache` are always skipped. History is
+only attached to files that currently exist under the configured path, so a monorepo
+subdirectory never picks up its siblings.
+
+## Partial Failures
+
+One unreadable or unparsable file produces a warning and is skipped. When a whole source
+cannot be read, an extractor reports it and ingestion keeps the last good data:
+
+| Attribute | Meaning |
+|---|---|
+| `failed_repository_ids` | Repositories that could not be read; their earlier data is kept |
+| `incomplete` | A source without repository scope could not be read; all earlier data is kept |
+
+Unexpected exceptions still abort ingestion without changing the graph.
 
 ## `CanonicalEvent` Fields
 
@@ -54,7 +75,9 @@ change the graph also need projector handling in `strata/graph/projectors.py`.
 |---|---|---|
 | `RepositoryDiscovered` | `repo:<name>` | `name`, `path` |
 | `FileDiscovered` | `file:<repo>:<path>` | `repository_id`, `path` |
-| `FileMetricsMeasured` | `file:<repo>:<path>` | `repository_id`, `line_count`, `size_bytes` |
+| `FileMetricsMeasured` | `file:<repo>:<path>` | `repository_id`, `size_bytes`; `line_count` is omitted for binary, unreadable, or very large files |
+| `FileComplexityMeasured` | `file:<repo>:<path>` | `repository_id`, `max_cyclomatic`, `total_cyclomatic`, `max_cognitive` |
+| `SecuritySignalDetected` | `signal:<hash>` | `repository_id`, `file_id`, `tool`, `rule_id`, `severity`, `line`, `message`, `symbol` |
 | `FileChurnMeasured` | `file:<repo>:<path>` | `repository_id`, `commit_count`, `window_days` |
 | `ModuleDiscovered` | `module:<repo>:<path>` | `repository_id`, `file_id`, `module_path` |
 | `FunctionDiscovered` | `function:<repo>:<path>:<name>` | `repository_id`, `file_id`, `module_id`, `qualified_name` |
@@ -74,6 +97,7 @@ change the graph also need projector handling in `strata/graph/projectors.py`.
 | `event_type` | `subject_id` | Required `attributes` | Edge created |
 |---|---|---|---|
 | `FileDiscovered` | `file:<repo>:<path>` | `repository_id` | `CONTAINS` repository -> file |
+| `SecuritySignalDetected` | `signal:<hash>` | `file_id` | `HAS_SIGNAL` file -> signal |
 | `ModuleDiscovered` | `module:<repo>:<path>` | `file_id` | `CONTAINS` file -> module |
 | `FunctionDiscovered` | `function:<repo>:<path>:<name>` | `module_id` | `CONTAINS` module -> function |
 | `ClassDiscovered` | `class:<repo>:<path>:<name>` | `module_id` | `CONTAINS` module -> class |

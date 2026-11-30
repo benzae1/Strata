@@ -57,7 +57,8 @@ Properties are `dict[str, str]`.
 
 | Field | Type | Description |
 |---|---|---|
-| `finding_id` | `str` | Deterministic ID via `Finding.create()` or a stable hybrid helper |
+| `finding_id` | `str` | Stable ID from agent, `rule_id`, affected nodes, and identity parts; see below |
+| `rule_id` | `str` | Stable name of the rule that produced the finding |
 | `agent_name` | `str` | The producing agent's stable name |
 | `title` | `str` | Short one-line description |
 | `severity` | `Severity` | `low`, `medium`, `high`, or `critical` |
@@ -67,6 +68,11 @@ Properties are `dict[str, str]`.
 | `evidence` | `tuple[EvidenceItem, ...]` | Must be non-empty |
 | `recommendations` | `tuple[Recommendation, ...]` | Must be non-empty |
 | `created_at` | `datetime` | When the finding was produced |
+
+`Finding.create()` leaves severity, prose, and evidence out of the ID so triage decisions
+stay attached while measurements change. Pass `rule_id`, and `identity_parts` when one
+rule can match a node more than once. Without `rule_id` the title is used, so it must not
+contain measured values.
 
 ### `EvidenceItem` fields
 
@@ -110,6 +116,18 @@ risk_score =
   + weights.incident       * incident_score
 ```
 
+Signals without data are left out of the average instead of counting as zero risk.
+
+| Signal | Measured from |
+|---|---|
+| complexity | Highest cyclomatic and cognitive complexity of any function (Python), and line count |
+| churn | Commits touching the file within `churn_window_days` |
+| ownership_risk | Worst of: changes spread over many people, dependence on one person, and changes from outside the owning team (needs `teams[].members`) |
+| test_gap | Tests matched by file name, import, or directory |
+| incident | Linked incidents; unknown when no incidents were ingested |
+
+Only source files are scored; tests, data, and documentation are not.
+
 Default weights are `0.25`, `0.25`, `0.20`, `0.15`, and `0.15`.
 The debt agent is required by config and is always available to run.
 
@@ -121,13 +139,18 @@ When enabled, its LLM phases can:
 ### Security
 
 The security agent (`strata.agents.security.DeterministicSecurityCandidateAgent`)
-starts deterministically and emits low-confidence review candidates using:
+produces two kinds of findings.
 
-- sensitive `Resource` dependency names
-- files and functions on resolved `CALLS` paths near those services
-- churn on auth/crypto/permission-oriented paths
-- suspicious imports such as `pickle` or `subprocess`
-- security-flavored `INHERITS` relationships
+**Code findings** come from located patterns: Strata's Python AST rules (dynamic code,
+unsafe deserialization, shell commands, unsafe YAML, SQL built from strings, disabled TLS
+verification, hardcoded secrets, AWS keys, weak hashes, insecure temporary files) and any
+configured SARIF reports. There is one finding per file, rule, and enclosing symbol. They
+are pattern matches: reachability and input trust are not analyzed. Matches in tests are
+reported as low severity.
+
+**Review candidates** are low-confidence hints scored from sensitive path names, unsafe
+imports, and security-related inheritance, weighted further by churn, `CALLS` edges, and
+sensitive declared dependencies. A declared dependency alone never flags a file.
 
 If `agents.security.enabled` is false or omitted, the security agent returns no
 findings even when invoked directly.
@@ -136,11 +159,14 @@ When LLM verification is enabled, it uses bounded source slices from
 `SourceLocator` to classify each candidate as:
 
 - `confirmed`: retained, upgraded in confidence, and given an LLM fix
-- `dismissed`: suppressed, with a dismissal audit record retained by the agent
+- `dismissed`: suppressed, and reported as a run diagnostic with its reason
 - `uncertain`: kept as low-confidence human-review work
 
 Grounding still applies: retained reasoning evidence must cite supplied node IDs
 and line ranges within the bounded slices.
+
+If an LLM phase fails, deterministic findings are kept and the run is reported as
+`degraded`.
 
 ## Runtime surfaces
 

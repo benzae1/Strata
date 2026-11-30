@@ -2,10 +2,15 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from uuid import uuid4
 
-from strata.agents.runtime import run_named_agent, supported_agent_names
+from strata.agents.runtime import (
+    AgentOutcome,
+    run_agent_with_diagnostics,
+    supported_agent_names,
+)
 from strata.application.models import AgentRunResult, ExecutionSummary, RunStatus
 from strata.config import load_config
 from strata.core.findings import Finding
+from strata.core.graph import SnapshotScope
 from strata.diagnostics.models import Diagnostic, DiagnosticSeverity
 from strata.diagnostics.sinks import CollectingDiagnosticSink, DiagnosticSink
 from strata.diagnostics.timing import RunEventTimer
@@ -24,7 +29,9 @@ class StrataRuntime:
         extractors: Sequence[Extractor] | None = None,
         findings_store_factory: Callable[[Path], LocalFindingStore] = LocalFindingStore,
         agent_names_provider: Callable[[], tuple[str, ...]] = supported_agent_names,
-        agent_runner: Callable[..., tuple[Finding, ...]] = run_named_agent,
+        agent_runner: Callable[
+            ..., AgentOutcome | tuple[Finding, ...]
+        ] = run_agent_with_diagnostics,
         run_id_factory: Callable[[], str] = lambda: uuid4().hex,
         diagnostic_sink: DiagnosticSink | None = None,
     ) -> None:
@@ -41,7 +48,9 @@ class StrataRuntime:
     def graph_store(self) -> GraphStore | None:
         return self._graph_store
 
-    def ingest(self, config_path: Path, *, full: bool = False, explain_plan: bool = False) -> IngestionSummary:
+    def ingest(
+        self, config_path: Path, *, full: bool = False, explain_plan: bool = False
+    ) -> IngestionSummary:
         ingestion = IngestionService(
             extractors=self._extractors,
             graph_store=self._explicit_graph_store,
@@ -84,26 +93,29 @@ class StrataRuntime:
         run_id = self._run_id_factory()
         sink = self._diagnostic_sink or CollectingDiagnosticSink()
         with RunEventTimer(run_id=run_id, component=f"agent.{agent_name}", sink=sink) as timer:
-            findings = self._agent_runner(
-                agent_name,
-                graph_store=graph_store,
-                config=config,
-                use_llm=use_llm,
+            outcome = _as_outcome(
+                self._agent_runner(
+                    agent_name,
+                    graph_store=graph_store,
+                    config=config,
+                    use_llm=use_llm,
+                )
             )
-            timer.increment("findings", len(findings))
+            timer.increment("findings", len(outcome.findings))
 
-        graph_store.apply_mutations(FindingProjector().project(list(findings)))
-
+        _project_findings(graph_store, agent_name, run_id, outcome.findings)
         self._findings_store_factory(findings_store_path).save_agent_findings(
             agent_name,
-            findings,
+            outcome.findings,
         )
 
         return AgentRunResult(
             agent_name=agent_name,
-            status=RunStatus.COMPLETED,
-            findings=findings,
-            diagnostics=_diagnostics_from_ingestion(ingestion) + _sink_events(sink),
+            status=_status(outcome),
+            findings=outcome.findings,
+            diagnostics=(
+                _diagnostics_from_ingestion(ingestion) + outcome.diagnostics + _sink_events(sink)
+            ),
         )
 
     def run_enabled_agents(
@@ -144,16 +156,18 @@ class StrataRuntime:
                     component=f"agent.{agent_name}",
                     sink=sink,
                 ) as timer:
-                    findings = self._agent_runner(
-                        agent_name,
-                        graph_store=graph_store,
-                        config=config,
-                        use_llm=use_llm,
+                    outcome = _as_outcome(
+                        self._agent_runner(
+                            agent_name,
+                            graph_store=graph_store,
+                            config=config,
+                            use_llm=use_llm,
+                        )
                     )
-                    timer.increment("findings", len(findings))
+                    timer.increment("findings", len(outcome.findings))
 
-                graph_store.apply_mutations(FindingProjector().project(list(findings)))
-                store.save_agent_findings(agent_name, findings)
+                _project_findings(graph_store, agent_name, run_id, outcome.findings)
+                store.save_agent_findings(agent_name, outcome.findings)
             except Exception as exc:
                 results.append(
                     AgentRunResult(
@@ -167,8 +181,9 @@ class StrataRuntime:
             results.append(
                 AgentRunResult(
                     agent_name=agent_name,
-                    status=RunStatus.COMPLETED,
-                    findings=findings,
+                    status=_status(outcome),
+                    findings=outcome.findings,
+                    diagnostics=outcome.diagnostics,
                 )
             )
 
@@ -178,6 +193,27 @@ class StrataRuntime:
             agent_results=tuple(results),
             diagnostics=_diagnostics_from_ingestion(ingestion) + _sink_events(sink),
         )
+
+
+def _as_outcome(result: AgentOutcome | tuple[Finding, ...]) -> AgentOutcome:
+    return result if isinstance(result, AgentOutcome) else AgentOutcome(findings=result)
+
+
+def _status(outcome: AgentOutcome) -> RunStatus:
+    return RunStatus.DEGRADED if outcome.degraded else RunStatus.COMPLETED
+
+
+def _project_findings(
+    graph_store: GraphStore,
+    agent_name: str,
+    run_id: str,
+    findings: tuple[Finding, ...],
+) -> None:
+    # Stable finding IDs would otherwise accumulate evidence from earlier runs.
+    graph_store.replace_snapshot(
+        SnapshotScope(f"findings:{agent_name}", run_id),
+        FindingProjector().project(list(findings)),
+    )
 
 
 def _diagnostics_from_ingestion(summary: IngestionSummary) -> tuple[Diagnostic, ...]:

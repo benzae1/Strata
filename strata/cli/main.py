@@ -12,17 +12,17 @@ from strata.agents.runtime import supported_agent_names
 from strata.application.contracts import Runtime
 from strata.application.runtime import StrataRuntime
 from strata.config import DEFAULT_CONFIG_YAML, ConfigError, load_config
-from strata.core.findings import FindingReference
+from strata.core.findings import FindingReference, Severity
+from strata.diagnostics.readiness import check_readiness
+from strata.diagnostics.rendering import render_human
 from strata.persistence.local_store import LocalFindingStore
 from strata.reporting import evaluate_policy, export_json, export_sarif
-from strata.core.findings import Severity
-from strata.diagnostics.rendering import render_human
-from strata.diagnostics.readiness import check_readiness
 from strata.ui.serve import main as ui_serve_main
 
 
 def _build_runtime() -> Runtime:
     return StrataRuntime()
+
 
 app = typer.Typer(
     name="strata",
@@ -41,8 +41,6 @@ app.add_typer(findings_app, name="findings")
 app.add_typer(graph_app, name="graph")
 app.add_typer(config_app, name="config")
 app.add_typer(run_app, name="run")
-
-
 
 
 def _render_placeholder(message: str) -> None:
@@ -110,6 +108,15 @@ def _print_agent_run_summary(store: LocalFindingStore) -> list[str]:
             f"({record.updated_at.strftime('%Y-%m-%d %H:%M UTC')})"
         )
     return lines
+
+
+def _exit_for_statuses(*statuses: str) -> None:
+    """Exit 1 when an agent failed, or 3 when an LLM phase fell back."""
+
+    if "failed" in statuses:
+        raise typer.Exit(code=1)
+    if "degraded" in statuses:
+        raise typer.Exit(code=3)
 
 
 @app.command("init")
@@ -191,7 +198,9 @@ def ingest_command(
         ),
     ] = Path("strata.yml"),
     full: Annotated[bool, typer.Option("--full", help="Ignore ingestion checkpoints.")] = False,
-    explain_plan: Annotated[bool, typer.Option("--explain-plan", help="Include extractor checkpoint decisions.")] = False,
+    explain_plan: Annotated[
+        bool, typer.Option("--explain-plan", help="Include extractor checkpoint decisions.")
+    ] = False,
 ) -> None:
     """Run ingestion from configured data sources."""
 
@@ -215,7 +224,11 @@ def ingest_command(
 
 
 @app.command("export")
-def export_command(store_path: Path = DEFAULT_FINDINGS_STORE_PATH, output: Path = Path("strata-report.json"), sarif: bool = False) -> None:
+def export_command(
+    store_path: Path = DEFAULT_FINDINGS_STORE_PATH,
+    output: Path = Path("strata-report.json"),
+    sarif: bool = False,
+) -> None:
     """Export stored findings as deterministic JSON or SARIF."""
     findings = LocalFindingStore(store_path).list_findings()
     (export_sarif if sarif else export_json)(findings, output)
@@ -223,10 +236,24 @@ def export_command(store_path: Path = DEFAULT_FINDINGS_STORE_PATH, output: Path 
 
 
 @app.command("check")
-def check_command(store_path: Path = DEFAULT_FINDINGS_STORE_PATH, minimum_severity: Severity = Severity.HIGH) -> None:
-    """Evaluate stored findings for CI; exits 0 on pass and 1 on violation."""
-    outcome = evaluate_policy(LocalFindingStore(store_path).list_findings(), minimum_severity=minimum_severity)
+def check_command(
+    store_path: Path = DEFAULT_FINDINGS_STORE_PATH,
+    minimum_severity: Severity = Severity.HIGH,
+) -> None:
+    """Evaluate stored findings for CI: 0 pass, 1 violation, 2 no results to check."""
+
+    store = LocalFindingStore(store_path)
+    if not store.exists():
+        typer.echo(f"No findings store at {store_path}. Run the agents before checking.", err=True)
+        raise typer.Exit(code=2)
+    outcome = evaluate_policy(
+        store.list_findings(),
+        minimum_severity=minimum_severity,
+        history=store.list_history(),
+    )
     typer.echo(outcome.message)
+    for finding in outcome.violations:
+        typer.echo(f"- {finding.severity.value} | {finding.finding_id} | {finding.title}")
     if outcome.status != "pass":
         raise typer.Exit(code=1)
 
@@ -318,10 +345,9 @@ def run_agent_command(
     lines.extend(render_human(diagnostic) for diagnostic in getattr(result, "diagnostics", ()))
 
     for finding in findings[:5]:
-        lines.append(
-            f"- {finding.severity.value} | {finding.finding_id} | {finding.title}"
-        )
+        lines.append(f"- {finding.severity.value} | {finding.finding_id} | {finding.title}")
     typer.echo("\n".join(lines))
+    _exit_for_statuses(result.status.value)
 
 
 @app.command("run-all-agents")
@@ -367,16 +393,20 @@ def run_all_agents_command(
     total_findings = 0
     for result in execution.agent_results:
         total_findings += len(result.findings)
-        line = (
-            f"- {result.agent_name}: {result.status.value}, "
-            f"{len(result.findings)} findings"
-        )
+        line = f"- {result.agent_name}: {result.status.value}, {len(result.findings)} findings"
         if result.reason is not None:
             line = f"{line} ({result.reason})"
         lines.append(line)
+        lines.extend(
+            f"  {render_human(diagnostic)}" for diagnostic in getattr(result, "diagnostics", ())
+        )
 
     lines.append(f"Total findings emitted: {total_findings}")
+    lines.extend(
+        f"Warning: {warning}" for warning in getattr(execution.ingestion, "warnings", ())
+    )
     typer.echo("\n".join(lines))
+    _exit_for_statuses(*(result.status.value for result in execution.agent_results))
 
 
 @run_app.command("debt")
@@ -616,8 +646,7 @@ def findings_show_command(
         f"Severity: {stored_finding.severity.value}",
         f"Confidence: {stored_finding.confidence:.2f}",
         f"Summary: {stored_finding.summary}",
-        "Affected nodes: "
-        + ", ".join(node.node_id for node in stored_finding.affected_nodes),
+        "Affected nodes: " + ", ".join(node.node_id for node in stored_finding.affected_nodes),
         "Evidence:",
     ]
     for item in stored_finding.evidence:

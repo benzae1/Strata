@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from pathlib import PurePosixPath
 
 from strata.agents.debt_context import _GraphDebtContext
 from strata.agents.debt_enrichment import (
@@ -71,7 +70,8 @@ from strata.agents.hybrid import (
 )
 from strata.config.models import StrataConfig
 from strata.core.findings import Finding
-from strata.graph.models import GraphEdge, GraphNode
+from strata.core.languages import is_source_path
+from strata.graph.models import GraphNode
 from strata.graph.store import GraphStore
 from strata.llm.client import LLMClient
 
@@ -110,7 +110,9 @@ class OwnershipWeightedDebtAgent(HybridAgent):
         """Run the debt agent and return ranked findings with scores."""
 
         file_nodes = [
-            node for node in graph_store.list_nodes(node_type="File") if not _is_test_file(node)
+            node
+            for node in graph_store.list_nodes(node_type="File")
+            if is_source_path(node.properties.get("path", "")) and not _is_test_file(node)
         ]
         context = _GraphDebtContext.from_store(graph_store)
         ranked_records: list[DebtFindingRecord] = []
@@ -142,8 +144,7 @@ class OwnershipWeightedDebtAgent(HybridAgent):
     ) -> DebtFindingRecord | None:
         file_metrics = _collect_file_metrics(file_node, context)
         signals = _build_signal_set(file_metrics)
-        weighted = calculate_weighted_debt_score(
-            signals, weights=config.agents.debt.weights)
+        weighted = calculate_weighted_debt_score(signals, weights=config.agents.debt.weights)
         if weighted.score < config.agents.debt.thresholds.medium_risk:
             return None
 
@@ -193,7 +194,8 @@ class OwnershipWeightedDebtAgent(HybridAgent):
                 )
                 for finding in findings
             )
-        except Exception:
+        except Exception as exc:
+            self.report_llm_failure("enrichment", exc)
             return findings
         return enriched_findings
 
@@ -221,7 +223,7 @@ class OwnershipWeightedDebtAgent(HybridAgent):
             context=graph_context,
             max_findings=agent_llm.max_findings,
         )
-        if not graph_slice["file_findings"]:
+        if not graph_slice.file_findings:
             return ()
 
         model_id = agent_llm.model or llm_config.model
@@ -239,133 +241,24 @@ class OwnershipWeightedDebtAgent(HybridAgent):
                 response.structured_payload,
                 max_findings=agent_llm.max_findings,
             )
-        except Exception:
+        except Exception as exc:
+            self.report_llm_failure("generation", exc)
             return ()
 
-        allowed_node_ids = graph_slice["allowed_node_ids"]
+        occurrences: Counter[tuple[str, ...]] = Counter()
         generated_findings: list[Finding] = []
-        for finding_index, generated_payload in enumerate(generated_payloads):
+        for generated_payload in generated_payloads:
+            node_key = tuple(sorted(generated_payload.affected_node_ids))
             finding = _build_generated_finding(
                 generated_payload,
-                allowed_node_ids=allowed_node_ids,
+                allowed_node_ids=graph_slice.allowed_node_ids,
                 model_id=response.model_id,
                 prompt_version=llm_config.prompt_version,
                 confidence_cap=agent_llm.confidence_cap,
                 graph_context=graph_context,
-                graph_slice_signature=graph_slice["signature"],
-                finding_index=finding_index,
+                occurrence=occurrences[node_key],
             )
             if finding is not None:
+                occurrences[node_key] += 1
                 generated_findings.append(finding)
         return tuple(generated_findings)
-
-
-def _edge_sort_key(
-    edge: GraphEdge,
-) -> tuple[str, str, str, tuple[str, ...]]:
-    return (
-        edge.edge_type,
-        edge.source_id,
-        edge.target_id,
-        edge.key_parts,
-    )
-
-
-def _resolve_repository_service_id(
-    repository_id: str,
-    context: _GraphDebtContext,
-) -> str | None:
-    for edge in context.outgoing(repository_id, edge_type="IMPLEMENTS"):
-        target_node = context.get_node(edge.target_id)
-        if target_node is not None and target_node.node_type == "Service":
-            return target_node.node_id
-    return None
-
-
-def _count_related_tests(
-    file_node: GraphNode,
-    repository_test_files: list[GraphNode],
-) -> tuple[int, int]:
-    file_path = PurePosixPath(file_node.properties.get("path", ""))
-    file_stem = file_path.stem.replace("_", "")
-    direct = 0
-    nearby = 0
-    for test_node in repository_test_files:
-        test_path = PurePosixPath(test_node.properties.get("path", ""))
-        test_stem = test_path.stem.replace("_", "")
-        shared_parent = test_path.parent == file_path.parent
-        mentions_file = file_stem and file_stem in test_stem
-        if shared_parent or mentions_file:
-            nearby += 1
-        if mentions_file:
-            direct += 1
-    return direct, nearby
-
-
-def _collect_related_incidents(
-    *,
-    file_node: GraphNode,
-    repository_id: str,
-    service_id: str | None,
-    context: _GraphDebtContext,
-) -> tuple[str, ...]:
-    incident_ids: set[str] = set()
-    for edge in context.incoming(file_node.node_id, edge_type="RELATED_TO_INCIDENT"):
-        incident_ids.add(edge.source_id)
-    for edge in context.incoming(repository_id, edge_type="RELATED_TO_INCIDENT"):
-        incident_ids.add(edge.source_id)
-    if service_id is not None:
-        for edge in context.incoming(service_id, edge_type="RELATED_TO_INCIDENT"):
-            incident_ids.add(edge.source_id)
-    return tuple(sorted(incident_ids))
-
-
-def _count_recent_incidents(
-    incident_ids: tuple[str, ...],
-    context: _GraphDebtContext,
-) -> int:
-    incident_timestamps: list[datetime] = []
-    for incident_id in incident_ids:
-        incident_node = context.get_node(incident_id)
-        if incident_node is None:
-            continue
-        timestamp_value = incident_node.properties.get("timestamp")
-        if timestamp_value is None:
-            continue
-        incident_timestamps.append(datetime.fromisoformat(
-            timestamp_value.replace("Z", "+00:00")))
-    if not incident_timestamps:
-        return 0
-    newest = max(incident_timestamps)
-    cutoff = newest - timedelta(days=90)
-    return sum(1 for value in incident_timestamps if value >= cutoff)
-
-
-def _count_service_capabilities(service_id: str | None, context: _GraphDebtContext) -> int | None:
-    if service_id is None:
-        return None
-    capability_edges = [
-        edge
-        for edge in context.outgoing(service_id, edge_type="IMPLEMENTS")
-        if (target := context.get_node(edge.target_id)) is not None
-        and target.node_type == "Capability"
-    ]
-    return len(capability_edges)
-
-
-def _count_service_dependents(service_id: str | None, context: _GraphDebtContext) -> int | None:
-    if service_id is None:
-        return None
-    dependent_repositories = [
-        edge.source_id
-        for edge in context.incoming(service_id, edge_type="IMPLEMENTS")
-        if (source := context.get_node(edge.source_id)) is not None
-        and source.node_type == "Repository"
-    ]
-    return len(dependent_repositories)
-
-
-def _optional_int(value: str | None) -> int | None:
-    if value is None or value == "":
-        return None
-    return int(value)

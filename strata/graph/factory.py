@@ -41,6 +41,7 @@ def build_graph_store(
         if config_dir is not None and not db_path.is_absolute():
             db_path = config_dir / db_path
 
+        db_path.parent.mkdir(parents=True, exist_ok=True)
         return SQLiteGraphStore(db_path)
 
     raise ValueError(f"Unknown graph_store.adapter: '{adapter}'. Must be memory or sqlite.")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from strata.graph.models import EdgeQuery, GraphEdge, GraphNode, NodeQuery
+from strata.graph.models import GraphEdge, GraphNode
 from strata.graph.store import GraphStore
 
 
@@ -67,10 +67,10 @@ def _edge_sort_key(edge: GraphEdge) -> tuple[str, str, tuple[str, ...]]:
 
 
 def _all_nodes(store: GraphStore) -> list[GraphNode]:
-    """Return the deterministic, bounded context used by security scoring."""
+    """Return every node; a partial context would silently change security scores."""
 
-    return list(store.query_nodes(NodeQuery(limit=1000)).nodes)
+    return store.list_nodes()
 
 
 def _all_edges(store: GraphStore) -> list[GraphEdge]:
-    return list(store.query_edges(EdgeQuery(limit=1000)).edges)
+    return store.list_edges()

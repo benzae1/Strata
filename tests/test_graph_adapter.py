@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
 
 from strata.config.models import GraphStoreConfig
-from strata.core.graph import GraphEdgeMutation, GraphMutationBatch, GraphNodeMutation, SnapshotScope
+from strata.core.graph import (
+    GraphEdgeMutation,
+    GraphMutationBatch,
+    GraphNodeMutation,
+    SnapshotScope,
+)
 from strata.core.references import GraphEdgeReference, GraphNodeReference
 from strata.graph.factory import build_graph_store
 from strata.graph.memory import InMemoryGraphStore
+from strata.graph.models import EdgeDirection, NodeQuery, PropertyPredicate, TraversalQuery
 from strata.graph.sqlite import SQLiteGraphStore
 from strata.graph.store import GraphStore
-from strata.graph.models import EdgeDirection, NodeQuery, PropertyPredicate, TraversalQuery
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -39,8 +42,12 @@ def _edge_mutation(
     return GraphEdgeMutation(
         edge=GraphEdgeReference(
             edge_type=edge_type,
-            source=GraphNodeReference(node_id=source_id, node_type=source_type, labels=(source_type,)),
-            target=GraphNodeReference(node_id=target_id, node_type=target_type, labels=(target_type,)),
+            source=GraphNodeReference(
+                node_id=source_id, node_type=source_type, labels=(source_type,)
+            ),
+            target=GraphNodeReference(
+                node_id=target_id, node_type=target_type, labels=(target_type,)
+            ),
         )
     )
 
@@ -273,9 +280,7 @@ def test_sqlite_persists_across_instances(tmp_path: Path) -> None:
 
 def test_sqlite_idempotent_upsert_across_instances(tmp_path: Path) -> None:
     db_path = tmp_path / "persist.db"
-    batch = _make_batch(
-        node_mutations=(_node_mutation("team:payments", "Team", name="Payments"),)
-    )
+    batch = _make_batch(node_mutations=(_node_mutation("team:payments", "Team", name="Payments"),))
 
     for _ in range(3):
         store = SQLiteGraphStore(db_path)

@@ -424,10 +424,28 @@ class GitExtractorConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class SarifReportConfig:
+    """One static-analysis report and the repository it describes."""
+
+    repository: str
+    path: Path
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "repository",
+            require_non_empty_text(
+                self.repository, field_name="extractors.sarif[].repository"
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ExtractorsConfig:
     """Extractor-specific configuration."""
 
     git: GitExtractorConfig = field(default_factory=GitExtractorConfig)
+    sarif: tuple[SarifReportConfig, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

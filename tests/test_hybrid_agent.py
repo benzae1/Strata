@@ -99,7 +99,9 @@ def test_hybrid_agent_with_llm_disabled_returns_analyze_output_unchanged() -> No
         llm=FakeLLMClient(),
     )
 
-    result = agent.run(graph_store=InMemoryGraphStore(), config=_sample_config(agent_llm_enabled=False))
+    result = agent.run(
+        graph_store=InMemoryGraphStore(), config=_sample_config(agent_llm_enabled=False)
+    )
 
     assert result == deterministic
     assert agent.enrich_calls == 0
@@ -117,7 +119,9 @@ def test_hybrid_agent_with_llm_enabled_runs_enrich_then_generate() -> None:
         llm=FakeLLMClient(),
     )
 
-    result = agent.run(graph_store=InMemoryGraphStore(), config=_sample_config(agent_llm_enabled=True))
+    result = agent.run(
+        graph_store=InMemoryGraphStore(), config=_sample_config(agent_llm_enabled=True)
+    )
 
     assert result == enriched + generated
     assert agent.enrich_calls == 1

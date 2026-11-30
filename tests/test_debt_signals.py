@@ -174,7 +174,7 @@ def test_weighted_score_marks_missing_signals_without_failing() -> None:
     weighted = calculate_weighted_debt_score(signals)
 
     assert weighted.score == pytest.approx(
-        (0.25 * 0.0) + (0.25 * 0.3) + (0.20 * 0.2) + (0.15 * 0.1)
+        ((0.25 * 0.3) + (0.20 * 0.2) + (0.15 * 0.1)) / (0.25 + 0.20 + 0.15)
     )
     assert weighted.missing_signals == ("complexity", "incident")
 

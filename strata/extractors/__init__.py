@@ -25,6 +25,7 @@ from strata.extractors.fingerprints import (
 )
 from strata.extractors.git import GitRepositoryExtractor
 from strata.extractors.incidents import IncidentMetadataExtractor
+from strata.extractors.sarif import SarifExtractor
 
 __all__ = [
     "CODE_EXTRACTOR_VERSION",
@@ -40,6 +41,7 @@ __all__ = [
     "INCIDENT_EXTRACTOR_VERSION",
     "IncidentMetadataExtractor",
     "PYTHON_AST_PARSER_VERSION",
+    "SarifExtractor",
     "WarningCollectingExtractor",
     "fingerprint_bytes",
     "fingerprint_config",

@@ -96,11 +96,11 @@ def test_example_agent_has_name() -> None:
 
 
 def test_example_agent_returns_empty_for_empty_graph() -> None:
+    import tempfile
+
     from strata.config import DEFAULT_CONFIG_YAML, load_config
     from strata.examples.example_agent import ExampleHighDependencyAgent
     from strata.graph.memory import InMemoryGraphStore
-
-    import tempfile
 
     with tempfile.NamedTemporaryFile(suffix=".yml", mode="w", delete=False) as file_obj:
         file_obj.write(DEFAULT_CONFIG_YAML)
@@ -118,7 +118,7 @@ def test_example_agent_emits_finding_for_high_dependency_service(tmp_path: Path)
     from strata.config import DEFAULT_CONFIG_YAML, load_config
     from strata.core.graph import GraphMutationBatch, GraphNodeMutation
     from strata.core.references import GraphNodeReference
-    from strata.examples.example_agent import ExampleHighDependencyAgent, _DEFAULT_THRESHOLD
+    from strata.examples.example_agent import _DEFAULT_THRESHOLD, ExampleHighDependencyAgent
     from strata.graph.memory import InMemoryGraphStore
 
     config_path = tmp_path / "strata.yml"

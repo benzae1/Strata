@@ -6,10 +6,10 @@ from pathlib import Path
 
 from strata.agents import OwnershipWeightedDebtAgent
 from strata.agents.debt import (
-    _GraphDebtContext,
     _build_enrichment_request,
     _build_generation_request,
     _build_generation_slice,
+    _GraphDebtContext,
 )
 from strata.config.models import (
     AgentLLMConfig,
@@ -121,10 +121,14 @@ def test_debt_agent_enriches_summary_and_actions_with_fake_llm() -> None:
                     "split ownership, thin tests, and linked incidents keep change risk elevated."
                 ),
                 "recommendation_actions": [
-                    "Add focused regression tests around the highest-risk payment rules before refactoring.",
-                    "Assign a primary owner and review the recent change history with the main contributors.",
-                    "Split the module along high-change decision paths so retries and rule evaluation evolve independently.",
-                    "Turn the linked incidents into regression coverage and harden the most failure-prone branch.",
+                    "Add focused regression tests around the highest-risk payment"
+                    " rules before refactoring.",
+                    "Assign a primary owner and review the recent change history "
+                    "with the main contributors.",
+                    "Split the module along high-change decision paths so retries"
+                    " and rule evaluation evolve independently.",
+                    "Turn the linked incidents into regression coverage and "
+                    "harden the most failure-prone branch.",
                 ],
             },
         ),
@@ -136,10 +140,14 @@ def test_debt_agent_enriches_summary_and_actions_with_fake_llm() -> None:
     assert finding.severity == baseline_finding.severity
     assert finding.confidence == baseline_finding.confidence
     assert finding.affected_nodes == baseline_finding.affected_nodes
-    assert finding.summary.startswith("billing/payment_rules.py is high-risk debt because recent churn")
+    assert finding.summary.startswith(
+        "billing/payment_rules.py is high-risk debt because recent churn"
+    )
     assert finding.recommendations != baseline_finding.recommendations
     assert tuple(item.value for item in finding.evidence)[-1] == "llm-enriched"
-    assert finding.evidence[-1].source_data == "model=gpt-5-mini;prompt_version=2025-07-debt-enrich-v1"
+    assert (
+        finding.evidence[-1].source_data == "model=gpt-5-mini;prompt_version=2025-07-debt-enrich-v1"
+    )
 
 
 def test_debt_agent_llm_failure_falls_back_to_deterministic_prose() -> None:
@@ -186,14 +194,21 @@ def test_debt_agent_returns_deterministic_and_generated_findings_in_one_batch() 
                             {
                                 "evidence_type": "cluster",
                                 "label": "Shared service path",
-                                "value": "Payment rules and incident-linked service share one critical path.",
+                                "value": (
+                                    "Payment rules and incident-linked service share "
+                                    "one critical path."
+                                ),
                                 "source_node_id": "service:billing",
                             }
                         ],
                         "recommendations": [
                             {
                                 "summary": "Reduce service-path coupling",
-                                "action": "Split payment-rule orchestration from incident-prone branch handling and assign focused ownership.",
+                                "action": (
+                                    "Split payment-rule orchestration from incident-"
+                                    "prone branch handling and assign focused "
+                                    "ownership."
+                                ),
                                 "priority": "high",
                             }
                         ],

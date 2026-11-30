@@ -12,7 +12,7 @@ from strata.config.models import StrataConfig
 from strata.core._validation import require_non_empty_text
 from strata.core.ids import repo_id
 from strata.core.references import GraphNodeReference
-from strata.extractors.code import DEFAULT_IGNORED_DIRECTORIES
+from strata.extractors.files import DEFAULT_IGNORED_DIRECTORIES
 from strata.graph.models import GraphNode
 from strata.graph.store import GraphStore
 
@@ -55,7 +55,9 @@ class SourceLocator:
         }
         self._max_bytes = max_bytes
 
-    def locate(self, node: GraphNode | GraphNodeReference, graph_store: GraphStore) -> SourceSlice | None:
+    def locate(
+        self, node: GraphNode | GraphNodeReference, graph_store: GraphStore
+    ) -> SourceSlice | None:
         """Resolve a file-backed graph node to a bounded source slice."""
 
         graph_node = _resolve_graph_node(node, graph_store)
@@ -127,7 +129,9 @@ class SourceLocator:
             text=bounded_text,
         )
 
-    def _resolve_symbol_file(self, symbol_node: GraphNode, graph_store: GraphStore) -> GraphNode | None:
+    def _resolve_symbol_file(
+        self, symbol_node: GraphNode, graph_store: GraphStore
+    ) -> GraphNode | None:
         file_id_value = symbol_node.properties.get("file_id")
         if file_id_value is not None:
             file_node = graph_store.get_node(file_id_value)
@@ -161,7 +165,8 @@ class SourceLocator:
                     return file_node
 
         warnings.warn(
-            f"Could not resolve backing file for {symbol_node.node_type} node {symbol_node.node_id}.",
+            f"Could not resolve backing file for {symbol_node.node_type} "
+            f"node {symbol_node.node_id}.",
             stacklevel=2,
         )
         return None
@@ -205,7 +210,9 @@ class SourceLocator:
         return file_path.read_text(encoding="utf-8", errors="replace")
 
 
-def _resolve_graph_node(node: GraphNode | GraphNodeReference, graph_store: GraphStore) -> GraphNode | None:
+def _resolve_graph_node(
+    node: GraphNode | GraphNodeReference, graph_store: GraphStore
+) -> GraphNode | None:
     if isinstance(node, GraphNode):
         return node
     return graph_store.get_node(node.node_id)
@@ -220,7 +227,9 @@ def _derive_symbol_span(
     try:
         tree = ast.parse(file_path.read_text(encoding="utf-8", errors="replace"))
     except SyntaxError:
-        warnings.warn(f"Skipping unparsable Python file for source lookup: {file_path}", stacklevel=2)
+        warnings.warn(
+            f"Skipping unparsable Python file for source lookup: {file_path}", stacklevel=2
+        )
         return None
 
     return _SymbolSpanVisitor(symbol_type=symbol_type, qualified_name=qualified_name).find(tree)

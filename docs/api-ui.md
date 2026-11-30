@@ -4,6 +4,10 @@ Strata exposes the same graph and finding data through FastAPI routes and a
 server-rendered UI. The API layer serializes internal models; analysis logic stays
 in ingestion, graph, and agent modules.
 
+Bind the server to a loopback address for local use. The API accepts requests
+without authentication, and its write endpoints accept paths on the server's
+filesystem.
+
 ## Startup Modes
 
 Run the API directly during development:

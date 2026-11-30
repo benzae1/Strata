@@ -2,7 +2,6 @@
 
 from strata.agents.security.agent import (
     DeterministicSecurityCandidateAgent,
-    SecurityCandidateDismissal,
     _build_verification_request,
 )
 from strata.agents.security.signals import (
@@ -11,6 +10,7 @@ from strata.agents.security.signals import (
     WeightedSecurityScore,
     calculate_weighted_security_score,
 )
+from strata.agents.security.verification import SecurityCandidateDismissal
 
 __all__ = [
     "DeterministicSecurityCandidateAgent",

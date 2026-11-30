@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from strata.core._validation import require_non_empty_text
 from strata.core.references import GraphNodeReference
@@ -49,8 +50,16 @@ class AgentRunRecord:
     updated_at: datetime
 
     def to_dict(self) -> dict[str, str | int]:
-        return {"agent_name": self.agent_name, "findings_count": self.findings_count, "updated_at": self.updated_at.isoformat()}
+        return {
+            "agent_name": self.agent_name,
+            "findings_count": self.findings_count,
+            "updated_at": self.updated_at.isoformat(),
+        }
 
     @classmethod
-    def from_dict(cls, payload: dict[str, object]) -> "AgentRunRecord":
-        return cls(str(payload["agent_name"]), int(payload["findings_count"]), datetime.fromisoformat(str(payload["updated_at"])))
+    def from_dict(cls, payload: dict[str, Any]) -> AgentRunRecord:
+        return cls(
+            str(payload["agent_name"]),
+            int(payload["findings_count"]),
+            datetime.fromisoformat(str(payload["updated_at"])),
+        )

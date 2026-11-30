@@ -171,7 +171,9 @@ def _write_fixture_repo(tmp_path: Path) -> Path:
     return repo_path
 
 
-def _build_source_fixture_store(*, file_path: str = "billing/payment_rules.py") -> InMemoryGraphStore:
+def _build_source_fixture_store(
+    *, file_path: str = "billing/payment_rules.py"
+) -> InMemoryGraphStore:
     store = InMemoryGraphStore()
     store.apply_mutations(
         GraphMutationBatch(

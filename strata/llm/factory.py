@@ -35,21 +35,22 @@ def build_llm_client(
     if not config.enabled:
         return None
 
-    provider_class = get_provider_class(config.provider)
     api_key_env = config.api_key_env or _DEFAULT_API_KEY_ENVS[config.provider]
+    provider_class = get_provider_class(config.provider)
 
-    if config.provider == "local":
-        if provider_class is not LocalOpenAIClient:
-            raise RuntimeError("Registered local provider is not LocalOpenAIClient.")
-        inner: LLMClient = provider_class(
+    inner: LLMClient
+    if provider_class is LocalOpenAIClient:
+        inner = LocalOpenAIClient(
             base_url=config.base_url or "",
             api_key_env=api_key_env,
             default_model=config.model,
         )
-    elif provider_class not in {AnthropicClient, OpenAIClient}:
-        raise RuntimeError(f"Unsupported LLM provider class: {provider_class!r}")
+    elif provider_class is AnthropicClient:
+        inner = AnthropicClient(api_key_env=api_key_env, default_model=config.model)
+    elif provider_class is OpenAIClient:
+        inner = OpenAIClient(api_key_env=api_key_env, default_model=config.model)
     else:
-        inner = provider_class(api_key_env=api_key_env, default_model=config.model)
+        raise RuntimeError(f"Unsupported LLM provider class: {provider_class!r}")
 
     if config.cache.enabled:
         return CachingLLMClient(

@@ -22,7 +22,11 @@ class ConfigEventProjector:
 
         for event in sorted(events, key=_event_sort_key):
             for node_mutation in _project_nodes(event):
-                node_mutations[node_mutation.node.node_id] = node_mutation
+                node_id = node_mutation.node.node_id
+                # Several events can describe one node, so merge instead of replacing.
+                node_mutations[node_id] = _merge_node_mutations(
+                    node_mutations.get(node_id), node_mutation
+                )
             for edge_mutation in _project_edges(event):
                 edge_key = (
                     edge_mutation.edge.edge_type,
@@ -151,6 +155,22 @@ class FindingProjector:
         )
 
 
+def _merge_node_mutations(
+    existing: GraphNodeMutation | None,
+    incoming: GraphNodeMutation,
+) -> GraphNodeMutation:
+    if existing is None:
+        return incoming
+    return GraphNodeMutation(
+        node=GraphNodeReference(
+            node_id=incoming.node.node_id,
+            node_type=incoming.node.node_type,
+            labels=tuple(sorted({*existing.node.labels, *incoming.node.labels})),
+        ),
+        properties=dict(sorted({**existing.properties, **incoming.properties}.items())),
+    )
+
+
 def _event_sort_key(event: CanonicalEvent) -> tuple[str, str, tuple[tuple[str, str], ...]]:
     return (event.event_type, event.subject_id, tuple(sorted(event.attributes.items())))
 
@@ -196,8 +216,48 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
                 event.subject_id,
                 "File",
                 repository_id=event.attributes["repository_id"],
-                line_count=event.attributes["line_count"],
                 size_bytes=event.attributes["size_bytes"],
+                **_optional_attributes(event, "line_count"),
+            ),
+        ]
+    if event.event_type == "FileComplexityMeasured":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "File",
+                repository_id=event.attributes["repository_id"],
+                max_cyclomatic=event.attributes["max_cyclomatic"],
+                total_cyclomatic=event.attributes["total_cyclomatic"],
+                max_cognitive=event.attributes["max_cognitive"],
+            ),
+        ]
+    if event.event_type == "SecuritySignalDetected":
+        return [
+            _node_mutation(
+                event.subject_id,
+                "SecuritySignal",
+                **{
+                    key: event.attributes[key]
+                    for key in (
+                        "repository_id",
+                        "file_id",
+                        "tool",
+                        "rule_id",
+                        "severity",
+                        "line",
+                        "message",
+                        "symbol",
+                    )
+                },
+            ),
+        ]
+    if event.event_type == "ImportDiscovered":
+        imported_module = event.attributes["imported_module"]
+        return [
+            _node_mutation(
+                f"module-ref:{imported_module}",
+                "ModuleReference",
+                name=imported_module,
             ),
         ]
     if event.event_type == "ModuleDiscovered":
@@ -347,6 +407,16 @@ def _project_edges(event: CanonicalEvent) -> list[GraphEdgeMutation]:
                 "File",
             ),
         ]
+    if event.event_type == "SecuritySignalDetected":
+        return [
+            _edge_mutation(
+                "HAS_SIGNAL",
+                event.attributes["file_id"],
+                "File",
+                event.subject_id,
+                "SecuritySignal",
+            ),
+        ]
     if event.event_type == "ModuleDiscovered":
         return [
             _edge_mutation(
@@ -475,6 +545,10 @@ def _project_edges(event: CanonicalEvent) -> list[GraphEdgeMutation]:
             ),
         ]
     return []
+
+
+def _optional_attributes(event: CanonicalEvent, *names: str) -> dict[str, str]:
+    return {name: event.attributes[name] for name in names if name in event.attributes}
 
 
 def _node_mutation(node_id: str, node_type: str, **properties: str) -> GraphNodeMutation:

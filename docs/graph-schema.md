@@ -12,8 +12,11 @@ Properties set by ingestion:
 |---|---|
 | `repository_id` | `FileDiscovered` |
 | `path` | `FileDiscovered` |
-| `line_count` | `FileMetricsMeasured` |
+| `line_count` | `FileMetricsMeasured` (text files only) |
 | `size_bytes` | `FileMetricsMeasured` |
+| `max_cyclomatic` | `FileComplexityMeasured` (Python only) |
+| `total_cyclomatic` | `FileComplexityMeasured` (Python only) |
+| `max_cognitive` | `FileComplexityMeasured` (Python only) |
 | `churn_commit_count` | `FileChurnMeasured` |
 | `churn_window_days` | `FileChurnMeasured` |
 
@@ -83,6 +86,26 @@ External dependency declared via `depends_on` in a service config.
 |---|---|
 | `dependency_id` | `ServiceDependsOnResource` |
 
+### SecuritySignal
+One security rule match in source, from Strata's Python rules or a SARIF report. The
+matched text is never stored.
+
+| Property | Set by |
+|---|---|
+| `repository_id` | `SecuritySignalDetected` |
+| `file_id` | `SecuritySignalDetected` |
+| `tool` | `SecuritySignalDetected` |
+| `rule_id` | `SecuritySignalDetected` |
+| `severity` | `SecuritySignalDetected` |
+| `line` | `SecuritySignalDetected` |
+| `message` | `SecuritySignalDetected` |
+| `symbol` | `SecuritySignalDetected` |
+
+### ModuleReference
+| Property | Set by |
+|---|---|
+| `name` | `ImportDiscovered` |
+
 ### Finding / Evidence / Recommendation
 Written by `FindingProjector` after an agent run. Not produced by extractors.
 
@@ -96,7 +119,8 @@ Written by `FindingProjector` after an agent run. Not produced by extractors.
 | `CONTAINS` | Module | Class | Class is declared in the module |
 | `CONTAINS` | Repository | Commit | Commit belongs to the repository |
 | `IMPORTS` | Module | ModuleReference | Module imports another module |
-| `CALLS` | Function | Function | Resolved intra-repo call from one Python function or method to another |
+| `HAS_SIGNAL` | File | SecuritySignal | Security rule matched in the file |
+| `CALLS` | Function | Function | Resolved same-file call from one Python function or method to another |
 | `INHERITS` | Class | Class | Resolved intra-repo Python class inheritance relationship |
 | `TOUCHED` | Commit | File | Commit modified the file |
 | `AUTHORED` | Engineer | Commit | Engineer authored the commit |
@@ -111,7 +135,7 @@ Written by `FindingProjector` after an agent run. Not produced by extractors.
 | `RECOMMENDS` | Finding | Recommendation | Finding carries a recommendation |
 
 `CALLS` and `INHERITS` are emitted only for relationships the Python AST extractor
-can resolve confidently within the scanned repository set. Ambiguous or dynamic
+can resolve confidently within one file. Ambiguous or dynamic
 references are skipped rather than guessed.
 
 ## Node ID Conventions

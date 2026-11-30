@@ -53,6 +53,7 @@ def _enrich_finding(
 
     return Finding(
         finding_id=finding.finding_id,
+        rule_id=finding.rule_id,
         agent_name=finding.agent_name,
         title=finding.title,
         severity=finding.severity,

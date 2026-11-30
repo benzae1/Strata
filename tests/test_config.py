@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from strata.config import DEFAULT_CONFIG_YAML, ConfigError, LLMConfig, load_config
-from strata.llm.fake import FakeLLMClient
 from strata.llm.factory import build_llm_client
+from strata.llm.fake import FakeLLMClient
 from strata.llm.providers import AnthropicClient, LocalOpenAIClient, OpenAIClient
 
 
@@ -267,16 +267,14 @@ def test_agent_llm_confidence_cap_must_be_probability(tmp_path: Path) -> None:
     config_path = tmp_path / "strata.yml"
     config_path.write_text(
         _config_with_blocks(
-            debt_llm_block=(
-                "    llm:\n"
-                "      enabled: true\n"
-                "      confidence_cap: 1.5\n"
-            )
+            debt_llm_block=("    llm:\n      enabled: true\n      confidence_cap: 1.5\n")
         ),
         encoding="utf-8",
     )
 
-    with pytest.raises(ConfigError, match="agents.debt.llm.confidence_cap must be between 0.0 and 1.0"):
+    with pytest.raises(
+        ConfigError, match="agents.debt.llm.confidence_cap must be between 0.0 and 1.0"
+    ):
         load_config(config_path)
 
 

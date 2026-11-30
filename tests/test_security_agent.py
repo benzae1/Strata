@@ -113,7 +113,10 @@ def test_security_verification_confirms_uncertain_and_dismisses_candidates(tmp_p
                 "confidence": 0.91,
                 "fix": {
                     "summary": "Replace unsafe deserialization.",
-                    "action": "Remove pickle loading and parse the policy with a safe format such as JSON.",
+                    "action": (
+                        "Remove pickle loading and parse the policy with a safe "
+                        "format such as JSON."
+                    ),
                     "priority": "high",
                 },
                 "reasoning": [
@@ -121,7 +124,10 @@ def test_security_verification_confirms_uncertain_and_dismisses_candidates(tmp_p
                         "node_id": "file:auth-service:auth/permissions.py",
                         "start_line": 1,
                         "end_line": 8,
-                        "summary": "The file imports pickle and applies permission logic in reachable code.",
+                        "summary": (
+                            "The file imports pickle and applies permission logic in "
+                            "reachable code."
+                        ),
                     }
                 ],
             },
@@ -147,7 +153,10 @@ def test_security_verification_confirms_uncertain_and_dismisses_candidates(tmp_p
                         "node_id": "file:auth-service:auth/token_cache.py",
                         "start_line": 1,
                         "end_line": 4,
-                        "summary": "The token cache uses subprocess imports, but the slice does not prove exploitability.",
+                        "summary": (
+                            "The token cache uses subprocess imports, but the slice "
+                            "does not prove exploitability."
+                        ),
                     }
                 ],
             },
@@ -167,13 +176,19 @@ def test_security_verification_confirms_uncertain_and_dismisses_candidates(tmp_p
             token_usage=LLMTokenUsage(input_tokens=100, output_tokens=20, total_tokens=120),
             structured_payload={
                 "verdict": "dismissed",
-                "dismissal_reason": "The formatter file only formats output and the provided slice shows no sensitive behavior.",
+                "dismissal_reason": (
+                    "The formatter file only formats output and the provided slice "
+                    "shows no sensitive behavior."
+                ),
                 "reasoning": [
                     {
                         "node_id": "file:auth-service:auth/formatter.py",
                         "start_line": 1,
                         "end_line": 2,
-                        "summary": "The file contains only string formatting with no risky import or call path.",
+                        "summary": (
+                            "The file contains only string formatting with no risky "
+                            "import or call path."
+                        ),
                     }
                 ],
             },
@@ -201,7 +216,9 @@ def test_security_verification_confirms_uncertain_and_dismisses_candidates(tmp_p
         recommendation.action.startswith("Remove pickle loading")
         for recommendation in confirmed_finding.recommendations
     )
-    assert any(item.evidence_type == "verification-reasoning" for item in confirmed_finding.evidence)
+    assert any(
+        item.evidence_type == "verification-reasoning" for item in confirmed_finding.evidence
+    )
 
     assert uncertain_finding.severity.value == "low"
     assert uncertain_finding.confidence == 0.33

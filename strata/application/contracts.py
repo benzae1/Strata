@@ -6,7 +6,9 @@ from strata.graph.ingestion import IngestionSummary
 
 
 class Runtime(Protocol):
-    def ingest(self, config_path: Path, *, full: bool = False, explain_plan: bool = False) -> IngestionSummary: ...
+    def ingest(
+        self, config_path: Path, *, full: bool = False, explain_plan: bool = False
+    ) -> IngestionSummary: ...
 
     def run_agent(
         self,

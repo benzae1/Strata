@@ -3,38 +3,50 @@
 from __future__ import annotations
 
 import ast
-import os
-from collections import defaultdict
+import warnings as python_warnings
+from collections import Counter, defaultdict
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from strata.core.events import CanonicalEvent
-from strata.core.ids import class_id, file_id, function_id, module_id, repo_id
+from strata.core.ids import (
+    class_id,
+    file_id,
+    function_id,
+    module_id,
+    repo_id,
+    security_signal_id,
+)
 from strata.diagnostics.models import Diagnostic, DiagnosticSeverity
 from strata.extractors.base import ExtractContext
+from strata.extractors.files import DEFAULT_IGNORED_DIRECTORIES, list_repository_files
+from strata.extractors.python_analysis import (
+    find_security_signals,
+    measure_module,
+)
 
-DEFAULT_IGNORED_DIRECTORIES = {
-    ".git",
-    "node_modules",
-    "dist",
-    "build",
-    "target",
-    "vendor",
-    ".venv",
-    "venv",
-    "__pycache__",
-    "coverage",
-}
+__all__ = ["DEFAULT_IGNORED_DIRECTORIES", "CodeStructureExtractor"]
+
+_MAX_TEXT_BYTES = 5 * 1024 * 1024
+_BINARY_PROBE_BYTES = 8192
 
 
 class CodeStructureExtractor:
     """Scan configured repositories and emit basic code structure events."""
 
     name = "code-structure"
+    version = "2"
 
     def __init__(self) -> None:
         self._warnings: tuple[str, ...] = ()
         self._diagnostics: tuple[Diagnostic, ...] = ()
+        self._failed_repository_ids: frozenset[str] = frozenset()
+
+    @property
+    def failed_repository_ids(self) -> frozenset[str]:
+        """Return repositories that could not be read during the last extraction."""
+
+        return self._failed_repository_ids
 
     @property
     def warnings(self) -> tuple[str, ...]:
@@ -52,11 +64,13 @@ class CodeStructureExtractor:
         warnings: list[str] = []
         diagnostics: list[Diagnostic] = []
         events: list[CanonicalEvent] = []
+        failed_repository_ids: set[str] = set()
 
         for repository in context.config.repositories:
             repository_ref = repo_id(repository.name)
             repo_path = repository.path
             if not repo_path.is_dir():
+                failed_repository_ids.add(repository_ref)
                 message = f"Repository path does not exist for code scan: {repo_path}"
                 warnings.append(message)
                 diagnostics.append(
@@ -76,41 +90,60 @@ class CodeStructureExtractor:
                 )
                 continue
 
-            for file_path in self._iter_repository_files(repo_path):
-                relative_path = file_path.relative_to(repo_path).as_posix()
+            for relative_path in list_repository_files(repo_path):
+                file_path = repo_path / relative_path
                 file_ref = file_id(repository.name, relative_path)
-                metrics = self._read_file_metrics(file_path)
-                events.extend(
-                    [
-                        CanonicalEvent(
-                            event_type="FileDiscovered",
-                            source_name=self.name,
-                            subject_id=file_ref,
-                            observed_at=context.observed_at,
-                            attributes={
-                                "repository_id": repository_ref,
+                events.append(
+                    CanonicalEvent(
+                        event_type="FileDiscovered",
+                        source_name=self.name,
+                        subject_id=file_ref,
+                        observed_at=context.observed_at,
+                        attributes={
+                            "repository_id": repository_ref,
+                            "path": relative_path,
+                        },
+                    )
+                )
+                try:
+                    content = file_path.read_bytes()
+                except OSError as exc:
+                    error = exc.strerror or type(exc).__name__
+                    message = f"Skipping unreadable file {file_path}: {error}"
+                    warnings.append(message)
+                    diagnostics.append(
+                        Diagnostic(
+                            code="extractor.code.file_unreadable",
+                            severity=DiagnosticSeverity.WARNING,
+                            component=self.name,
+                            message=message,
+                            context={
+                                "repository": repository.name,
                                 "path": relative_path,
+                                "error": error,
                             },
-                        ),
-                        CanonicalEvent(
-                            event_type="FileMetricsMeasured",
-                            source_name=self.name,
-                            subject_id=file_ref,
-                            observed_at=context.observed_at,
-                            attributes={
-                                "repository_id": repository_ref,
-                                "line_count": str(metrics["line_count"]),
-                                "size_bytes": str(metrics["size_bytes"]),
-                            },
-                        ),
-                    ]
+                            remediation="Check the file's permissions.",
+                        )
+                    )
+                    continue
+
+                events.append(
+                    CanonicalEvent(
+                        event_type="FileMetricsMeasured",
+                        source_name=self.name,
+                        subject_id=file_ref,
+                        observed_at=context.observed_at,
+                        attributes={
+                            "repository_id": repository_ref,
+                            **_file_metrics(content),
+                        },
+                    )
                 )
 
                 if file_path.suffix != ".py":
                     continue
 
-                module_ref = module_id(
-                    repository.name, _python_module_path(relative_path))
+                module_ref = module_id(repository.name, _python_module_path(relative_path))
                 events.append(
                     CanonicalEvent(
                         event_type="ModuleDiscovered",
@@ -125,11 +158,19 @@ class CodeStructureExtractor:
                     )
                 )
                 try:
-                    tree = ast.parse(file_path.read_text(encoding="utf-8"))
-                except SyntaxError as exc:
-                    message = (
-                        f"Skipping unparsable Python file {file_path}: {exc.msg}"
+                    tree = _parse_python(content)
+                    python_events = self._extract_python_events(
+                        repository_name=repository.name,
+                        repository_id=repository_ref,
+                        relative_path=relative_path,
+                        file_ref=file_ref,
+                        module_ref=module_ref,
+                        tree=tree,
+                        observed_at=context.observed_at,
                     )
+                except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
+                    error = exc.msg if isinstance(exc, SyntaxError) else type(exc).__name__
+                    message = f"Skipping unparsable Python file {file_path}: {error}"
                     warnings.append(message)
                     diagnostics.append(
                         Diagnostic(
@@ -140,27 +181,17 @@ class CodeStructureExtractor:
                             context={
                                 "repository": repository.name,
                                 "path": relative_path,
-                                "error": exc.msg,
+                                "error": error,
                             },
                             remediation=(
-                                "Fix the Python syntax error or exclude the file from extraction."
+                                "Fix the Python syntax or declare the file's encoding."
                             ),
                         )
                     )
                     continue
+                events.extend(python_events)
 
-                events.extend(
-                    self._extract_python_events(
-                        repository_name=repository.name,
-                        repository_id=repository_ref,
-                        relative_path=relative_path,
-                        file_ref=file_ref,
-                        module_ref=module_ref,
-                        tree=tree,
-                        observed_at=context.observed_at,
-                    )
-                )
-
+        self._failed_repository_ids = frozenset(failed_repository_ids)
         self._warnings = tuple(warnings)
         self._diagnostics = tuple(diagnostics)
         return sorted(
@@ -172,25 +203,6 @@ class CodeStructureExtractor:
             ),
         )
 
-    def _iter_repository_files(self, repo_path: Path) -> list[Path]:
-        files: list[Path] = []
-        for root, dirs, filenames in os.walk(repo_path):
-            dirs[:] = sorted(
-                directory
-                for directory in dirs
-                if directory not in DEFAULT_IGNORED_DIRECTORIES
-            )
-            for filename in sorted(filenames):
-                files.append(Path(root) / filename)
-        return files
-
-    def _read_file_metrics(self, file_path: Path) -> dict[str, int]:
-        content = file_path.read_text(encoding="utf-8", errors="replace")
-        return {
-            "line_count": len(content.splitlines()),
-            "size_bytes": file_path.stat().st_size,
-        }
-
     def _extract_python_events(
         self,
         *,
@@ -199,10 +211,42 @@ class CodeStructureExtractor:
         relative_path: str,
         file_ref: str,
         module_ref: str,
-        tree: ast.AST,
+        tree: ast.Module,
         observed_at: datetime,
     ) -> list[CanonicalEvent]:
-        events: list[CanonicalEvent] = []
+        events: list[CanonicalEvent] = [
+            CanonicalEvent(
+                event_type="FileComplexityMeasured",
+                source_name=self.name,
+                subject_id=file_ref,
+                observed_at=observed_at,
+                attributes={"repository_id": repository_id, **_complexity_attributes(tree)},
+            )
+        ]
+        ordinals: Counter[tuple[str, str]] = Counter()
+        for signal in find_security_signals(tree):
+            key = (signal.rule_id, signal.symbol)
+            ordinals[key] += 1
+            events.append(
+                CanonicalEvent(
+                    event_type="SecuritySignalDetected",
+                    source_name=self.name,
+                    subject_id=security_signal_id(
+                        file_ref, "strata", signal.rule_id, signal.symbol, str(ordinals[key])
+                    ),
+                    observed_at=observed_at,
+                    attributes={
+                        "repository_id": repository_id,
+                        "file_id": file_ref,
+                        "tool": "strata",
+                        "rule_id": signal.rule_id,
+                        "severity": signal.severity,
+                        "line": str(signal.line),
+                        "message": signal.message,
+                        "symbol": signal.symbol,
+                    },
+                )
+            )
         symbols = _collect_symbol_index(tree)
 
         for import_event in _extract_import_events(
@@ -289,6 +333,30 @@ class CodeStructureExtractor:
             )
 
         return events
+
+
+def _parse_python(content: bytes) -> ast.Module:
+    # Parsing bytes lets ast honour PEP 263 encoding declarations.
+    with python_warnings.catch_warnings():
+        python_warnings.simplefilter("ignore")
+        return ast.parse(content)
+
+
+def _file_metrics(content: bytes) -> dict[str, str]:
+    metrics = {"size_bytes": str(len(content))}
+    is_binary = b"\0" in content[:_BINARY_PROBE_BYTES]
+    if not is_binary and len(content) <= _MAX_TEXT_BYTES:
+        metrics["line_count"] = str(len(content.decode("utf-8", "replace").splitlines()))
+    return metrics
+
+
+def _complexity_attributes(tree: ast.Module) -> dict[str, str]:
+    measured = measure_module(tree)
+    return {
+        "max_cyclomatic": str(max(item.cyclomatic for item in measured)),
+        "total_cyclomatic": str(sum(item.cyclomatic for item in measured)),
+        "max_cognitive": str(max(item.cognitive for item in measured)),
+    }
 
 
 def _python_module_path(relative_path: str) -> str:

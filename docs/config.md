@@ -289,7 +289,26 @@ and `LOCAL_OPENAI_API_KEY`. Set `api_key_env` to use a different variable.
 |---|---|---|---|---|
 | `enabled` | bool | no | `true` | Enables Git history extraction |
 | `churn_window_days` | int | no | `90` | Number of days used for churn calculations |
-| `strict_paths` | bool | no | `false` | If true, skips commits outside the repository root |
+| `strict_paths` | bool | no | `false` | If true, a repository that cannot be read fails ingestion instead of warning |
+
+## `extractors.sarif[]`
+
+Optional static-analysis reports in SARIF 2.1.0 format, for example from Bandit or
+Semgrep. Results become security findings. Results whose location is not a scanned file
+of the repository are skipped with a warning.
+Run the tool from the repository root (or with absolute paths) so locations match.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `repository` | string | yes | Must match a `repositories[].name` value |
+| `path` | path | yes | SARIF report file |
+
+```yaml
+extractors:
+  sarif:
+    - repository: billing-service
+      path: ./reports/bandit.sarif
+```
 
 ## `graph_store`
 

@@ -98,7 +98,8 @@ def _extract_structured_payload(
     if json_schema is None:
         return None
     try:
-        return json.loads(text)
+        payload: JSONValue = json.loads(text)
+        return payload
     except json.JSONDecodeError as exc:
         raise RuntimeError(
             "Local model structured response was not valid JSON. "
