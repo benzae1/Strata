@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import PurePosixPath
 from typing import Any
 
 from strata.core._validation import (
@@ -113,6 +114,21 @@ class FindingReference:
 
 
 @dataclass(frozen=True, slots=True)
+class FindingLocation:
+    """A repository-relative source path and optional line."""
+
+    path: str
+    line: int | None = None
+
+    def __post_init__(self) -> None:
+        path = PurePosixPath(self.path)
+        if path.is_absolute() or not path.parts or ".." in path.parts:
+            raise ValueError("Finding location must be a repository-relative file path.")
+        if self.line is not None and (type(self.line) is not int or self.line < 1):
+            raise ValueError("Finding location line must be a positive integer.")
+
+
+@dataclass(frozen=True, slots=True)
 class Finding:
     """A structured, explainable agent finding."""
 
@@ -127,6 +143,7 @@ class Finding:
     recommendations: tuple[Recommendation, ...]
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     rule_id: str = ""
+    locations: tuple[FindingLocation, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -185,6 +202,7 @@ class Finding:
         created_at: datetime | None = None,
         rule_id: str | None = None,
         identity_parts: tuple[str, ...] = (),
+        locations: tuple[FindingLocation, ...] = (),
     ) -> Finding:
         """Create a finding whose ID survives changes to its measured values.
 
@@ -213,6 +231,7 @@ class Finding:
             evidence=evidence,
             recommendations=recommendations,
             created_at=created_at or datetime.now(UTC),
+            locations=locations,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -254,6 +273,7 @@ class Finding:
                 for recommendation in self.recommendations
             ],
             "created_at": self.created_at.isoformat(),
+            "locations": [{"path": item.path, "line": item.line} for item in self.locations],
         }
 
     @classmethod
@@ -304,4 +324,8 @@ class Finding:
             ),
             created_at=datetime.fromisoformat(str(payload["created_at"])),
             rule_id=str(payload.get("rule_id", "")),
+            locations=tuple(
+                FindingLocation(item["path"], item.get("line"))
+                for item in payload.get("locations", ())
+            ),
         )

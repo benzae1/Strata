@@ -29,7 +29,7 @@ class Extractor(Protocol):
 |---|---|---|
 | `ConfigExtractor` | `strata.yml` system, service, team, capability config | Repositories, services, teams, ownership, capabilities, dependencies |
 | `GitRepositoryExtractor` | Local Git history | Commits, authors, touched files, file churn |
-| `CodeStructureExtractor` | Local Python files | Files, modules, imports, functions, classes, calls, inheritance |
+| `CodeStructureExtractor` | Python, JavaScript, and TypeScript files | Files, modules, imports, functions, classes, and complexity |
 | `SarifExtractor` | SARIF reports | Security signals from external tools |
 | `IncidentMetadataExtractor` | JSON or CSV incident files | Incidents and incident links to services, repositories, and files |
 
@@ -41,10 +41,22 @@ tool directories such as `node_modules` and `.mypy_cache` are always skipped. Hi
 only attached to files that currently exist under the configured path, so a monorepo
 subdirectory never picks up its siblings.
 
+JavaScript and TypeScript analysis uses the official Tree-sitter grammars bundled
+as Python dependencies. It covers `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`,
+`.mts`, and `.cts`. Strata records declarations and source lines, measures control
+flow, and reads ES imports and re-exports, literal dynamic imports, and literal
+CommonJS `require` calls. Unambiguous relative imports link directly to local
+modules. Package imports and unresolved references remain module references.
+Resolution uses the repository file inventory and relative paths. TypeScript
+path aliases and compiler type information require a separate resolver.
+
+Python also provides local call and inheritance edges and built-in security
+patterns. For JavaScript and TypeScript security rules, import a SARIF report.
+
 ## Partial Failures
 
-One unreadable or unparsable file produces a warning and is skipped. When a whole source
-cannot be read, an extractor reports it and ingestion keeps the last good data:
+Unreadable inputs and unparsable source files produce warnings. The affected extractor
+reports an incomplete result, and ingestion keeps any previous data for that source:
 
 | Attribute | Meaning |
 |---|---|
@@ -52,6 +64,9 @@ cannot be read, an extractor reports it and ingestion keeps the last good data:
 | `incomplete` | A source without repository scope could not be read; all earlier data is kept |
 
 Unexpected exceptions still abort ingestion without changing the graph.
+
+If a source tree is intentionally outside Git, set `extractors.git.enabled: false`
+to run analysis without Git history.
 
 ## `CanonicalEvent` Fields
 

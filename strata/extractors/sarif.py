@@ -23,7 +23,7 @@ class SarifExtractor:
     """Emit security signals from static-analysis reports."""
 
     name = "sarif"
-    version = "1"
+    version = "2"
 
     def __init__(self) -> None:
         self._warnings: tuple[str, ...] = ()
@@ -140,8 +140,9 @@ def _read_results(path: Path) -> list[tuple[str, str, str, str, str, int]]:
                 for location in result.get("locations") or []:
                     physical = location.get("physicalLocation") or {}
                     uri = (physical.get("artifactLocation") or {}).get("uri")
-                    line = (physical.get("region") or {}).get("startLine", 1)
-                    if isinstance(uri, str) and isinstance(line, int):
+                    start_line = (physical.get("region") or {}).get("startLine")
+                    line = start_line if type(start_line) is int and start_line > 0 else 0
+                    if isinstance(uri, str):
                         results.append((tool, rule_id, severity, message, uri, line))
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError(f"malformed SARIF document ({exc})") from exc

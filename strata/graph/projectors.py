@@ -217,7 +217,7 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
                 "File",
                 repository_id=event.attributes["repository_id"],
                 size_bytes=event.attributes["size_bytes"],
-                **_optional_attributes(event, "line_count"),
+                **_optional_attributes(event, "line_count", "coverage_ratio"),
             ),
         ]
     if event.event_type == "FileComplexityMeasured":
@@ -252,6 +252,8 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
             ),
         ]
     if event.event_type == "ImportDiscovered":
+        if "resolved_module_id" in event.attributes:
+            return []
         imported_module = event.attributes["imported_module"]
         return [
             _node_mutation(
@@ -268,6 +270,7 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
                 repository_id=event.attributes["repository_id"],
                 file_id=event.attributes["file_id"],
                 module_path=event.attributes["module_path"],
+                **_optional_attributes(event, "language"),
             ),
         ]
     if event.event_type == "FunctionDiscovered":
@@ -279,6 +282,7 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
                 file_id=event.attributes["file_id"],
                 module_id=event.attributes["module_id"],
                 qualified_name=event.attributes["qualified_name"],
+                **_optional_attributes(event, "start_line", "end_line"),
             ),
         ]
     if event.event_type == "ClassDiscovered":
@@ -290,6 +294,7 @@ def _project_nodes(event: CanonicalEvent) -> list[GraphNodeMutation]:
                 file_id=event.attributes["file_id"],
                 module_id=event.attributes["module_id"],
                 qualified_name=event.attributes["qualified_name"],
+                **_optional_attributes(event, "start_line", "end_line"),
             ),
         ]
     if event.event_type == "CommitDiscovered":
@@ -428,6 +433,14 @@ def _project_edges(event: CanonicalEvent) -> list[GraphEdgeMutation]:
             ),
         ]
     if event.event_type == "ImportDiscovered":
+        resolved = event.attributes.get("resolved_module_id")
+        if resolved is not None:
+            return [_edge_mutation(
+                "IMPORTS", event.subject_id, "Module", resolved, "Module",
+                key_parts=(event.attributes["imported_module"], event.attributes["import_kind"]),
+                specifier=event.attributes["imported_module"],
+                import_kind=event.attributes["import_kind"],
+            )]
         return [
             _edge_mutation(
                 "IMPORTS",
@@ -568,6 +581,9 @@ def _edge_mutation(
     source_type: str,
     target_id: str,
     target_type: str,
+    *,
+    key_parts: tuple[str, ...] = (),
+    **properties: str,
 ) -> GraphEdgeMutation:
     return GraphEdgeMutation(
         edge=GraphEdgeReference(
@@ -582,7 +598,9 @@ def _edge_mutation(
                 node_type=target_type,
                 labels=(target_type,),
             ),
+            key_parts=key_parts,
         ),
+        properties=properties,
     )
 
 

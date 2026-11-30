@@ -50,6 +50,13 @@ jobs:
 
       - run: strata init --with-llm-local
 
+      - name: Point the starter config at this checkout
+        run: >-
+          python -c "from pathlib import Path; import yaml;
+          path = Path('strata.yml'); config = yaml.safe_load(path.read_text(encoding='utf-8'));
+          config['repositories'][0]['path'] = '.'; config['incidents'] = [];
+          path.write_text(yaml.safe_dump(config), encoding='utf-8')"
+
       - run: strata ingest
 
       - run: strata run debt --no-llm

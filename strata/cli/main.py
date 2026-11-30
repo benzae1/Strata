@@ -16,7 +16,7 @@ from strata.core.findings import FindingReference, Severity
 from strata.diagnostics.readiness import check_readiness
 from strata.diagnostics.rendering import render_human
 from strata.persistence.local_store import LocalFindingStore
-from strata.reporting import evaluate_policy, export_json, export_sarif
+from strata.reporting import evaluate_policy, export_json, export_sarif, load_baseline
 from strata.ui.serve import main as ui_serve_main
 
 
@@ -111,10 +111,12 @@ def _print_agent_run_summary(store: LocalFindingStore) -> list[str]:
 
 
 def _exit_for_statuses(*statuses: str) -> None:
-    """Exit 1 when an agent failed, or 3 when an LLM phase fell back."""
+    """Exit nonzero for failed, incomplete, or degraded runs."""
 
     if "failed" in statuses:
         raise typer.Exit(code=1)
+    if "incomplete" in statuses:
+        raise typer.Exit(code=2)
     if "degraded" in statuses:
         raise typer.Exit(code=3)
 
@@ -239,17 +241,35 @@ def export_command(
 def check_command(
     store_path: Path = DEFAULT_FINDINGS_STORE_PATH,
     minimum_severity: Severity = Severity.HIGH,
+    baseline: Annotated[
+        Path | None, typer.Option(help="Earlier Strata JSON export. Check new findings only.")
+    ] = None,
 ) -> None:
-    """Evaluate stored findings for CI: 0 pass, 1 violation, 2 no results to check."""
+    """Evaluate stored findings for CI: 0 pass, 1 violation, 2 inconclusive."""
 
     store = LocalFindingStore(store_path)
     if not store.exists():
         typer.echo(f"No findings store at {store_path}. Run the agents before checking.", err=True)
         raise typer.Exit(code=2)
+    try:
+        findings, history, incomplete_agents = store.policy_snapshot()
+        reference = load_baseline(baseline) if baseline is not None else None
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    if incomplete_agents:
+        typer.echo(
+            "Policy check inconclusive. Latest scan incomplete for "
+            f"{', '.join(incomplete_agents)}.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     outcome = evaluate_policy(
-        store.list_findings(),
+        findings,
         minimum_severity=minimum_severity,
-        history=store.list_history(),
+        history=history,
+        new_only=reference is not None,
+        baseline=reference,
     )
     typer.echo(outcome.message)
     for finding in outcome.violations:
@@ -326,7 +346,7 @@ def run_agent_command(
                 findings_store_path=store_path,
                 use_llm=use_llm,
             )
-    except (ConfigError, ValueError, RuntimeError) as exc:
+    except (ConfigError, OSError, ValueError, RuntimeError) as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
 
     findings = result.findings
@@ -382,7 +402,7 @@ def run_all_agents_command(
             findings_store_path=store_path,
             use_llm=use_llm,
         )
-    except (ConfigError, ValueError, RuntimeError) as exc:
+    except (ConfigError, OSError, ValueError, RuntimeError) as exc:
         raise typer.BadParameter(str(exc), param_hint="--config") from exc
 
     lines = [

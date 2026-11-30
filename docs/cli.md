@@ -87,6 +87,9 @@ Run ingestion:
 strata ingest --config strata.yml
 ```
 
+With a persistent graph, an unchanged-input checkpoint skips extraction. Use
+`--explain-plan` to see whether extraction ran and `--full` to force a refresh.
+
 Inspect graph statistics:
 
 ```bash
@@ -119,6 +122,26 @@ strata run all --config strata.yml --store-path .strata/findings.json
 
 If you rerun just one agent into the same store, Strata replaces only that
 agent's findings and preserves the latest results from the others.
+
+When ingestion is incomplete, the run preserves previous findings and exits
+with status 2. A subsequent policy check also exits 2 until the affected
+agents have completed a fresh scan.
+
+## Export findings and check CI policy
+
+Capture a baseline from a reference run, then compare later findings against it.
+
+```bash
+strata export --output baseline.json
+# Run the agents against the change under review.
+strata check --baseline baseline.json --minimum-severity high
+```
+
+The check exits 0 if policy passes, 1 for a violation, and 2 if it cannot evaluate
+the results. The baseline matches findings by their stable IDs.
+
+Use `strata export --sarif --output strata.sarif` to export findings with
+repository-relative source paths and line numbers where available.
 
 ## LLM flags
 

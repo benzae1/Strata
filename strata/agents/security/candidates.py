@@ -12,7 +12,7 @@ from strata.agents.security.signals import (
     calculate_weighted_security_score,
 )
 from strata.config.models import StrataConfig
-from strata.core.findings import EvidenceItem, Finding, Recommendation, Severity
+from strata.core.findings import EvidenceItem, Finding, FindingLocation, Recommendation, Severity
 from strata.core.languages import name_tokens
 from strata.core.references import GraphNodeReference
 from strata.graph.models import GraphNode
@@ -175,6 +175,8 @@ def _evaluate_file_candidate(
             ),
         ),
         created_at=_finding_created_at(file_node, context),
+        locations=(FindingLocation(file_node.properties["path"]),)
+        if "path" in file_node.properties else (),
     )
     return _SecurityCandidateRecord(finding=finding, score=weighted.score)
 
@@ -316,6 +318,8 @@ def _unsafe_import_signal(
 ) -> tuple[SignalScore, tuple[EvidenceItem, ...]]:
     matched_modules: list[tuple[GraphNode, str, tuple[str, ...]]] = []
     for module_node in _contained_nodes(file_node.node_id, "Module", context):
+        if module_node.properties.get("language") in {"JavaScript", "TypeScript"}:
+            continue
         for edge in context.outgoing(module_node.node_id, "IMPORTS"):
             imported_module = edge.target_id.removeprefix("module-ref:")
             matches = _keyword_matches(

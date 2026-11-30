@@ -31,6 +31,7 @@ class GitRepositoryExtractor:
         self._warnings: tuple[str, ...] = ()
         self._diagnostics: tuple[Diagnostic, ...] = ()
         self._failed_repository_ids: frozenset[str] = frozenset()
+        self.history_expires_at: datetime | None = None
 
     @property
     def failed_repository_ids(self) -> frozenset[str]:
@@ -51,6 +52,7 @@ class GitRepositoryExtractor:
         return self._diagnostics
 
     def extract(self, context: ExtractContext) -> list[CanonicalEvent]:
+        self.history_expires_at = None
         if not context.config.extractors.git.enabled:
             self._warnings = ()
             self._diagnostics = ()
@@ -170,7 +172,13 @@ class GitRepositoryExtractor:
                 {file_id(repository.name, path): 0 for path in current_files}
             )
 
-            for sha, author_name, author_email, authored_at, file_paths in history:
+            for sha, author_name, author_email, authored_at, committed_at, file_paths in history:
+                # Git's cutoff uses commit time in whole seconds, including the cutoff second.
+                expires_at = datetime.fromisoformat(committed_at) + timedelta(
+                    days=context.config.extractors.git.churn_window_days, seconds=1
+                )
+                if self.history_expires_at is None or expires_at < self.history_expires_at:
+                    self.history_expires_at = expires_at
                 commit_ref = commit_id(repository.name, sha)
                 normalized_email = _normalized_author_email(author_name, author_email)
                 engineer_ref = engineer_id(normalized_email)
@@ -290,7 +298,7 @@ class GitRepositoryExtractor:
         repo_path: Path,
         *,
         since_cutoff: datetime,
-    ) -> list[tuple[str, str, str, str, tuple[str, ...]]]:
+    ) -> list[tuple[str, str, str, str, str, tuple[str, ...]]]:
         head = subprocess.run(
             ["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet", "HEAD"],
             capture_output=True,
@@ -299,7 +307,7 @@ class GitRepositoryExtractor:
         if head.returncode != 0:
             return []  # A repository without commits has no history; that is not an error.
 
-        header = _FIELD.join(("%H", "%aN", "%aE", "%aI"))
+        header = _FIELD.join(("%H", "%aN", "%aE", "%aI", "%cI"))
         result = subprocess.run(
             [
                 "git",
@@ -323,15 +331,17 @@ class GitRepositoryExtractor:
             detail = result.stderr.decode("utf-8", "replace").strip()
             raise RuntimeError(f"Failed to read Git history from {repo_path}: {detail}")
 
-        commits: list[tuple[str, str, str, str, tuple[str, ...]]] = []
+        commits: list[tuple[str, str, str, str, str, tuple[str, ...]]] = []
         for record in os.fsdecode(result.stdout).split(_RECORD)[1:]:
             raw_header, _, raw_paths = record.partition(_HEADER_END)
             fields = raw_header.split(_FIELD)
-            if len(fields) != 4:
+            if len(fields) != 5:
                 continue
-            sha, name, email, authored_at = (_utf8(field) for field in fields)
+            sha, name, email, authored_at, committed_at = (_utf8(field) for field in fields)
             paths = (path.strip("\n") for path in raw_paths.split("\0"))
-            commits.append((sha, name, email, authored_at, tuple(path for path in paths if path)))
+            commits.append((
+                sha, name, email, authored_at, committed_at, tuple(path for path in paths if path)
+            ))
         return commits
 
 

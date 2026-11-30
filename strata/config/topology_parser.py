@@ -32,7 +32,7 @@ def parse_repositories(
 
         _reject_unknown_keys(
             item,
-            {"name", "path", "service"},
+            {"name", "path", "service", "coverage"},
             context=context,
         )
 
@@ -48,6 +48,9 @@ def parse_repositories(
                     "service",
                     context=context,
                 ),
+                coverage=_resolve_relative_path(
+                    _require_string(item, "coverage", context=context), config_dir=config_dir
+                ) if "coverage" in item else None,
             )
         )
 

@@ -9,7 +9,7 @@ risk matters and where the evidence came from.
 
 ## Current Capabilities
 
-- Ingest local repositories, Git history, Python code structure, JSON/CSV
+- Ingest Python, JavaScript, and TypeScript code structure, Git history, JSON/CSV
   incidents, and SARIF reports into a property graph.
 - Run the **Ownership-Weighted Technical Debt** agent using transparent weighted
   scoring across complexity, churn, ownership diffusion, test gaps, and incident

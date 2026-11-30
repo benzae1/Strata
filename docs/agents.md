@@ -64,6 +64,7 @@ Properties are `dict[str, str]`.
 | `severity` | `Severity` | `low`, `medium`, `high`, or `critical` |
 | `confidence` | `float` | Confidence score in the 0-1 range |
 | `affected_nodes` | `tuple[GraphNodeReference, ...]` | Must be non-empty |
+| `locations` | `tuple[FindingLocation, ...]` | Repository-relative source paths and optional line numbers |
 | `summary` | `str` | Short explanation of why the finding matters |
 | `evidence` | `tuple[EvidenceItem, ...]` | Must be non-empty |
 | `recommendations` | `tuple[Recommendation, ...]` | Must be non-empty |
@@ -117,6 +118,10 @@ risk_score =
 ```
 
 Signals without data are left out of the average instead of counting as zero risk.
+
+The test gap uses measured statement coverage when a configured report has data for the
+file. Otherwise, Strata estimates the gap from test imports, filename matches in the same
+or a mirrored directory, and nearby test files. Fixture and data files are excluded.
 
 | Signal | Measured from |
 |---|---|

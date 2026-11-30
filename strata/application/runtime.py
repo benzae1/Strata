@@ -8,7 +8,8 @@ from strata.agents.runtime import (
     supported_agent_names,
 )
 from strata.application.models import AgentRunResult, ExecutionSummary, RunStatus
-from strata.config import load_config
+from strata.config import ConfigError, load_config
+from strata.config.models import StrataConfig
 from strata.core.findings import Finding
 from strata.core.graph import SnapshotScope
 from strata.diagnostics.models import Diagnostic, DiagnosticSeverity
@@ -68,13 +69,14 @@ class StrataRuntime:
         use_llm: bool | None = None,
         force_disabled: bool = False,
     ) -> AgentRunResult:
-        config = load_config(config_path)
-
-        if agent_name not in self._agent_names_provider():
-            supported = ", ".join(self._agent_names_provider())
+        agent_names = self._agent_names_provider()
+        if agent_name not in agent_names:
+            supported = ", ".join(agent_names)
             raise ValueError(
                 f"Unsupported agent: {agent_name}. Supported agents: {supported}."
             )
+        store = self._findings_store_factory(findings_store_path)
+        config = _load_scan_config(config_path, store, (agent_name,))
 
         agent_config = getattr(config.agents, agent_name)
         if not agent_config.enabled and not force_disabled:
@@ -84,7 +86,9 @@ class StrataRuntime:
                 reason="Agent is disabled in configuration.",
             )
 
-        ingestion = self.ingest(config_path)
+        ingestion = self._ingest_for_agents(config_path, store, (agent_name,))
+        if not ingestion.complete:
+            return _incomplete_result(agent_name, ingestion)
 
         graph_store = self._graph_store
         if graph_store is None:
@@ -104,10 +108,7 @@ class StrataRuntime:
             timer.increment("findings", len(outcome.findings))
 
         _project_findings(graph_store, agent_name, run_id, outcome.findings)
-        self._findings_store_factory(findings_store_path).save_agent_findings(
-            agent_name,
-            outcome.findings,
-        )
+        store.save_agent_findings(agent_name, outcome.findings)
 
         return AgentRunResult(
             agent_name=agent_name,
@@ -125,22 +126,22 @@ class StrataRuntime:
         findings_store_path: Path,
         use_llm: bool | None = None,
     ) -> ExecutionSummary:
-        config = load_config(config_path)
+        store = self._findings_store_factory(findings_store_path)
+        agent_names = self._agent_names_provider()
+        config = _load_scan_config(config_path, store)
         run_id = self._run_id_factory()
         sink = self._diagnostic_sink or CollectingDiagnosticSink()
-        ingestion = self.ingest(config_path)
+        enabled = tuple(name for name in agent_names if getattr(config.agents, name).enabled)
+        ingestion = self._ingest_for_agents(config_path, store, enabled)
 
         graph_store = self._graph_store
         if graph_store is None:
             raise RuntimeError("Graph store is unavailable after ingestion.")
 
-        store = self._findings_store_factory(findings_store_path)
         results: list[AgentRunResult] = []
 
-        for agent_name in self._agent_names_provider():
-            agent_config = getattr(config.agents, agent_name)
-
-            if not agent_config.enabled:
+        for agent_name in agent_names:
+            if agent_name not in enabled:
                 results.append(
                     AgentRunResult(
                         agent_name=agent_name,
@@ -148,6 +149,9 @@ class StrataRuntime:
                         reason="Agent is disabled in configuration.",
                     )
                 )
+                continue
+            if not ingestion.complete:
+                results.append(_incomplete_result(agent_name))
                 continue
 
             try:
@@ -193,6 +197,46 @@ class StrataRuntime:
             agent_results=tuple(results),
             diagnostics=_diagnostics_from_ingestion(ingestion) + _sink_events(sink),
         )
+
+    def _ingest_for_agents(
+        self, config_path: Path, store: LocalFindingStore, agent_names: tuple[str, ...]
+    ) -> IngestionSummary:
+        try:
+            ingestion = self.ingest(config_path)
+        except (OSError, ValueError, RuntimeError, ConfigError):
+            if agent_names:
+                store.mark_incomplete(agent_names)
+            raise
+        if not ingestion.complete and agent_names:
+            store.mark_incomplete(agent_names)
+        return ingestion
+
+
+def _incomplete_result(
+    agent_name: str, ingestion: IngestionSummary | None = None
+) -> AgentRunResult:
+    return AgentRunResult(
+        agent_name=agent_name,
+        status=RunStatus.INCOMPLETE,
+        reason="Ingestion was incomplete. Previous findings were preserved.",
+        diagnostics=_diagnostics_from_ingestion(ingestion) if ingestion is not None else (),
+    )
+
+
+def _load_scan_config(
+    config_path: Path, store: LocalFindingStore, agent_names: tuple[str, ...] | None = None
+) -> StrataConfig:
+    try:
+        return load_config(config_path)
+    except (ConfigError, OSError):
+        if agent_names is None:
+            agent_names = tuple(sorted(
+                {record.agent_name for record in store.list_agent_runs()}
+                | {finding.agent_name for finding in store.list_findings()}
+            ))
+        if agent_names:
+            store.mark_incomplete(agent_names)
+        raise
 
 
 def _as_outcome(result: AgentOutcome | tuple[Finding, ...]) -> AgentOutcome:

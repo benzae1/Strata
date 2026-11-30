@@ -28,6 +28,12 @@ from strata.extractors import (
     SarifExtractor,
 )
 from strata.graph.factory import build_graph_store
+from strata.graph.ingestion_checkpoint import (
+    CHECKPOINT_SOURCE,
+    checkpoint_value,
+    input_fingerprint,
+    matches_checkpoint,
+)
 from strata.graph.memory import InMemoryGraphStore
 from strata.graph.models import GraphStats
 from strata.graph.projectors import ConfigEventProjector
@@ -47,6 +53,10 @@ class IngestionSummary:
     graph_stats: GraphStats = field(default_factory=lambda: GraphStats(0, 0))
     plan: IngestionPlan = field(default_factory=lambda: IngestionPlan())
     extractor_results: tuple[ExtractorIngestionResult, ...] = ()
+
+    @property
+    def complete(self) -> bool:
+        return all(result.status != "incomplete" for result in self.extractor_results)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,9 +128,30 @@ class IngestionService:
         # The churn window is relative to now; the context default is a fixed epoch.
         context = ExtractContext(config=config, observed_at=datetime.now(UTC))
         store = self._graph_store
-        changed_events: list[CanonicalEvent] = []
+        fingerprint = (
+            input_fingerprint(context, self._extractors)
+            if type(self._projector) is ConfigEventProjector else None
+        )
+        get_snapshot_id = getattr(store, "snapshot_id", None)
+        if not full and get_snapshot_id is not None and matches_checkpoint(
+            get_snapshot_id(CHECKPOINT_SOURCE), fingerprint, context.observed_at
+        ):
+            return IngestionSummary(
+                config_path=config.config_path,
+                project_name=config.system.name,
+                events_emitted=0,
+                nodes_upserted=0,
+                edges_upserted=0,
+                graph_stats=store.graph_stats(),
+                plan=IngestionPlan(tuple((item.name, "skip") for item in self._extractors)),
+                extractor_results=tuple(
+                    ExtractorIngestionResult(item.name, "skipped", 0, True, "unchanged inputs")
+                    for item in self._extractors
+                ),
+            )
+
+        all_events: list[CanonicalEvent] = []
         replacements: list[tuple[SnapshotScope, GraphMutationBatch]] = []
-        checkpoints: list[tuple[str, str]] = []
         warnings: list[str] = []
         results: list[ExtractorIngestionResult] = []
         actions: list[tuple[str, str]] = []
@@ -129,42 +160,39 @@ class IngestionService:
             # Do all extraction before mutating the graph.  A failed extractor
             # therefore preserves the complete last-good ingestion snapshot.
             events = extractor.extract(context)
-            # Warnings describe the current state, so an unchanged run repeats them.
             warnings.extend(getattr(extractor, "warnings", ()))
-            fingerprint = _fingerprint(extractor, events)
-            checkpoint_key = f"ingestion:v3:{extractor.name}"
-            unchanged = not full and store.get_checkpoint(checkpoint_key) == fingerprint
-            actions.append((extractor.name, "skip" if unchanged else "scan"))
-            if unchanged:
-                results.append(
-                    ExtractorIngestionResult(
-                        extractor.name, "skipped", 0, True, "unchanged checkpoint"
-                    )
-                )
-            else:
-                changed_events.extend(events)
-                results.append(
-                    ExtractorIngestionResult(extractor.name, "completed", len(events), False)
-                )
-            checkpoints.append((checkpoint_key, fingerprint))
-            scope = SnapshotScope(extractor.name, fingerprint)
+            incomplete = bool(
+                getattr(extractor, "failed_repository_ids", ())
+                or getattr(extractor, "incomplete", False)
+            )
+            actions.append((extractor.name, "scan"))
+            all_events.extend(events)
+            results.append(ExtractorIngestionResult(
+                extractor.name, "incomplete" if incomplete else "completed", len(events), False
+            ))
+            scope = SnapshotScope(extractor.name, _fingerprint(extractor, events))
             retained = _last_good_batch(extractor, store)
             if retained is not None:
                 replacements.append((scope, retained))
             replacements.append((scope, self._projector.project(events)))
 
-        if any(action == "scan" for _, action in actions):
-            # Sources share nodes, so reapply all of them: replacing one alone could
-            # drop edges or properties that an unchanged source contributed.
-            store.replace_snapshots(replacements)
-            for checkpoint_key, fingerprint in checkpoints:
-                store.set_checkpoint(checkpoint_key, fingerprint)
+        if get_snapshot_id is not None:
+            # Record the input checkpoint in the same transaction as the graph it identifies.
+            cacheable = not warnings and all(result.status == "completed" for result in results)
+            checkpoint = checkpoint_value(
+                fingerprint if cacheable else None, context.observed_at, self._extractors
+            )
+            replacements.append((
+                SnapshotScope(CHECKPOINT_SOURCE, checkpoint), GraphMutationBatch("ingestion-inputs")
+            ))
+        # Sources share nodes. Refresh them together so removed properties and edges disappear.
+        store.replace_snapshots(replacements)
 
-        changed = self._projector.project(changed_events)
+        changed = self._projector.project(all_events)
         return IngestionSummary(
             config_path=config.config_path,
             project_name=config.system.name,
-            events_emitted=len(changed_events),
+            events_emitted=len(all_events),
             nodes_upserted=len(changed.node_mutations),
             edges_upserted=len(changed.edge_mutations),
             warnings=tuple(warnings),

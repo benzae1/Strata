@@ -108,11 +108,19 @@ class SourceLocator:
         if qualified_name is None:
             return file_slice
 
-        span = _derive_symbol_span(
-            file_slice.file_path,
-            qualified_name=qualified_name,
-            symbol_type=symbol_node.node_type,
-        )
+        if "start_line" in symbol_node.properties:
+            try:
+                start = int(symbol_node.properties["start_line"])
+                end = int(symbol_node.properties["end_line"])
+            except (ValueError, KeyError):
+                return file_slice
+            span = (start, end) if 1 <= start <= end <= file_slice.end_line else None
+        else:
+            span = _derive_symbol_span(
+                file_slice.file_path,
+                qualified_name=qualified_name,
+                symbol_type=symbol_node.node_type,
+            )
         if span is None:
             return file_slice
 

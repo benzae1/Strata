@@ -12,6 +12,7 @@ class RunStatus(StrEnum):
     COMPLETED = "completed"
     SKIPPED = "skipped"
     FAILED = "failed"
+    INCOMPLETE = "incomplete"
     # Findings are valid, but a requested LLM phase failed.
     DEGRADED = "degraded"
 

@@ -238,6 +238,12 @@ class SQLiteGraphStore:
         )
         return tuple(map(_node, nodes)), tuple(map(_edge, edges))
 
+    def snapshot_id(self, source: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT snapshot_id FROM snapshots WHERE source=?", (source,)
+        ).fetchone()
+        return str(row[0]) if row is not None else None
+
     def get_node(self, node_id: str) -> GraphNode | None:
         row = self._conn.execute("SELECT * FROM nodes WHERE node_id=?", (node_id,)).fetchone()
         return _node(row) if row else None

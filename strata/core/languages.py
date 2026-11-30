@@ -5,11 +5,15 @@ from __future__ import annotations
 import re
 from pathlib import PurePosixPath
 
+JAVASCRIPT_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs")
+TYPESCRIPT_SUFFIXES = (".ts", ".tsx", ".mts", ".cts")
+JS_TS_SUFFIXES = JAVASCRIPT_SUFFIXES + TYPESCRIPT_SUFFIXES
+
 SOURCE_SUFFIXES = frozenset(
     {
-        ".c", ".cc", ".cpp", ".cs", ".go", ".h", ".hpp", ".java", ".js", ".jsx", ".kt",
-        ".kts", ".m", ".mjs", ".mm", ".php", ".pl", ".ps1", ".py", ".pyi", ".rb", ".rs",
-        ".scala", ".sh", ".sql", ".swift", ".ts", ".tsx", ".vue",
+        ".c", ".cc", ".cpp", ".cs", ".go", ".h", ".hpp", ".java", ".kt",
+        ".kts", ".m", ".mm", ".php", ".pl", ".ps1", ".py", ".pyi", ".rb", ".rs",
+        ".scala", ".sh", ".sql", ".swift", ".vue", *JS_TS_SUFFIXES,
     }
 )  # fmt: skip
 
@@ -53,3 +57,11 @@ def subject_tokens(test_path: str) -> tuple[str, ...]:
     if tokens and tokens[-1] in _TEST_TOKENS:
         tokens = tokens[:-1]
     return tokens
+
+
+def test_scope(path: PurePosixPath) -> tuple[str, ...]:
+    """Match mirrored test directories to the corresponding source directory."""
+    parts = path.parent.parts
+    if parts and parts[0] == "src":
+        parts = parts[1:]
+    return tuple(part for part in parts if part.lower() not in _TEST_DIRECTORIES)

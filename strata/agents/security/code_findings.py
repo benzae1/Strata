@@ -12,7 +12,7 @@ from strata.agents.security.candidates import (
     _service_for_repository,
 )
 from strata.agents.security.context import _GraphSecurityContext
-from strata.core.findings import EvidenceItem, Finding, Recommendation, Severity
+from strata.core.findings import EvidenceItem, Finding, FindingLocation, Recommendation, Severity
 from strata.core.languages import is_test_path
 from strata.graph.models import GraphNode
 
@@ -75,12 +75,12 @@ def _build_finding(
     )
     signals = sorted(signals, key=lambda item: (int(item.properties["line"]), item.node_id))
     first = signals[0].properties
-    location = f"{path}:{first['line']}"
+    location = _location_label(path, first["line"])
     evidence = [
         EvidenceItem(
             evidence_type="code-pattern",
             label=f"{tool} {rule_id}",
-            value=f"{path}:{signal.properties['line']}",
+            value=_location_label(path, signal.properties["line"]),
             source_node_id=signal.node_id,
             explanation=signal.properties["message"],
         )
@@ -118,4 +118,12 @@ def _build_finding(
             ),
         ),
         created_at=_finding_created_at(file_node, context),
+        locations=tuple(
+            FindingLocation(path, line or None)
+            for line in sorted({int(signal.properties["line"]) for signal in signals})
+        ),
     )
+
+
+def _location_label(path: str, line: str) -> str:
+    return f"{path}:{line}" if line != "0" else path

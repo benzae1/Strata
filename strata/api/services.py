@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from strata.application.contracts import Runtime
+from strata.application.models import AgentRunResult, RunStatus
 from strata.application.runtime import StrataRuntime
 from strata.core.findings import Finding
 from strata.graph import (
@@ -138,7 +139,7 @@ class ApiService:
         config_path: Path,
         findings_store_path: Path,
         use_llm: bool | None = None,
-    ) -> tuple[Finding, ...]:
+    ) -> AgentRunResult | tuple[Finding, ...]:
         """Run the debt agent against a freshly ingested graph."""
 
         return self._run_agent(
@@ -154,7 +155,7 @@ class ApiService:
         config_path: Path,
         findings_store_path: Path,
         use_llm: bool | None = None,
-    ) -> tuple[Finding, ...]:
+    ) -> AgentRunResult | tuple[Finding, ...]:
         """Run the security agent against a freshly ingested graph."""
 
         return self._run_agent(
@@ -171,7 +172,7 @@ class ApiService:
         config_path: Path,
         findings_store_path: Path,
         use_llm: bool | None = None,
-    ) -> tuple[Finding, ...]:
+    ) -> AgentRunResult:
         """Run a named registered agent against a freshly ingested graph."""
 
         new_store = InMemoryGraphStore()
@@ -183,9 +184,10 @@ class ApiService:
             use_llm=use_llm,
         )
 
-        self.graph_store = new_store
-        self.findings_store = LocalFindingStore(findings_store_path)
-        return result.findings
+        if result.status in (RunStatus.COMPLETED, RunStatus.DEGRADED):
+            self.graph_store = new_store
+            self.findings_store = LocalFindingStore(findings_store_path)
+        return result
 
 
 def build_api_service() -> ApiService:

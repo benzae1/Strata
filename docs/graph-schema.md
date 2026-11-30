@@ -14,9 +14,9 @@ Properties set by ingestion:
 | `path` | `FileDiscovered` |
 | `line_count` | `FileMetricsMeasured` (text files only) |
 | `size_bytes` | `FileMetricsMeasured` |
-| `max_cyclomatic` | `FileComplexityMeasured` (Python only) |
-| `total_cyclomatic` | `FileComplexityMeasured` (Python only) |
-| `max_cognitive` | `FileComplexityMeasured` (Python only) |
+| `max_cyclomatic` | `FileComplexityMeasured` for Python, JavaScript, and TypeScript |
+| `total_cyclomatic` | `FileComplexityMeasured` for Python, JavaScript, and TypeScript |
+| `max_cognitive` | `FileComplexityMeasured` for Python, JavaScript, and TypeScript |
 | `churn_commit_count` | `FileChurnMeasured` |
 | `churn_window_days` | `FileChurnMeasured` |
 
@@ -32,6 +32,7 @@ Properties set by ingestion:
 | `repository_id` | `ModuleDiscovered` |
 | `file_id` | `ModuleDiscovered` |
 | `module_path` | `ModuleDiscovered` |
+| `language` | `ModuleDiscovered` for JavaScript and TypeScript |
 
 ### Function / Class
 | Property | Set by |
@@ -40,6 +41,7 @@ Properties set by ingestion:
 | `file_id` | same |
 | `module_id` | same |
 | `qualified_name` | same |
+| `start_line`, `end_line` | Source span for JavaScript and TypeScript declarations |
 
 ### Service
 | Property | Set by |
@@ -118,7 +120,7 @@ Written by `FindingProjector` after an agent run. Not produced by extractors.
 | `CONTAINS` | Module | Function | Function is declared in the module |
 | `CONTAINS` | Module | Class | Class is declared in the module |
 | `CONTAINS` | Repository | Commit | Commit belongs to the repository |
-| `IMPORTS` | Module | ModuleReference | Module imports another module |
+| `IMPORTS` | Module | Module / ModuleReference | A resolved local module or an external or unresolved import |
 | `HAS_SIGNAL` | File | SecuritySignal | Security rule matched in the file |
 | `CALLS` | Function | Function | Resolved same-file call from one Python function or method to another |
 | `INHERITS` | Class | Class | Resolved intra-repo Python class inheritance relationship |
@@ -138,7 +140,14 @@ Written by `FindingProjector` after an agent run. Not produced by extractors.
 can resolve confidently within one file. Ambiguous or dynamic
 references are skipped rather than guessed.
 
+Resolved JavaScript and TypeScript imports carry a `specifier` and `import_kind`
+on the edge.
+
 ## Node ID Conventions
+
+JavaScript and TypeScript modules use `module:<repo>:js/<relative-path>`.
+The path includes the file extension, and the `js/` prefix keeps script modules
+distinct from Python's dotted module names.
 
 All IDs are deterministic. Use helpers from `strata.core.ids`:
 

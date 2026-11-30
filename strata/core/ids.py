@@ -6,6 +6,7 @@ import re
 from collections.abc import Iterable
 from hashlib import sha256
 from pathlib import PurePosixPath
+from urllib.parse import quote
 
 _WHITESPACE_PATTERN = re.compile(r"\s+")
 
@@ -70,6 +71,16 @@ def class_id(repo_name: str, relative_path: str, qualified_name: str) -> str:
     return (
         f"class:{_normalize_token(repo_name)}:{_normalize_path(relative_path)}:"
         f"{_normalize_qualified_name(qualified_name)}"
+    )
+
+
+def script_symbol_id(
+    repo_name: str, relative_path: str, qualified_name: str, *, is_class: bool
+) -> str:
+    """Build an ID for a case-sensitive JavaScript or TypeScript symbol."""
+    kind = "class" if is_class else "function"
+    return f"{kind}:{_normalize_token(repo_name)}:{_normalize_path(relative_path)}:" + quote(
+        qualified_name, safe="._$#"
     )
 
 

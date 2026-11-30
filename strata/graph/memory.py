@@ -106,6 +106,10 @@ class InMemoryGraphStore:
             tuple(self._edges[key] for key in sorted(owned_edges) if key in self._edges),
         )
 
+    def snapshot_id(self, source: str) -> str | None:
+        snapshot = self._snapshots.get(source)
+        return snapshot[0] if snapshot is not None else None
+
     @staticmethod
     def _apply_to(
         nodes: dict[str, GraphNode],

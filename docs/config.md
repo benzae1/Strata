@@ -153,6 +153,11 @@ Unknown keys are rejected during validation.
 | `name` | string | yes | Stable repository name used in deterministic IDs |
 | `path` | path | yes | Local repository path |
 | `service` | string | yes | Must match a `services[].id` value |
+| `coverage` | path | no | Coverage.py JSON report for measured statement coverage |
+
+Run `coverage json` from the repository root and set `coverage` to the report path.
+The config file's directory is the base for the report path. File paths inside the
+report are relative to the repository root.
 
 ## `services[]`
 

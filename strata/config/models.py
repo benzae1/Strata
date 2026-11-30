@@ -30,6 +30,7 @@ class RepositoryConfig:
     name: str
     path: Path
     service: str
+    coverage: Path | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(

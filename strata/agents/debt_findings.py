@@ -25,6 +25,7 @@ from strata.agents.debt_signals import (
 from strata.core.findings import (
     EvidenceItem,
     Finding,
+    FindingLocation,
     Recommendation,
     Severity,
 )
@@ -53,10 +54,13 @@ def _build_signal_set(
         owner_commit_share=file_metrics.owner_commit_share,
     )
 
-    test_gap_input = TestGapSignalInput(
-        direct_test_count=file_metrics.direct_test_count,
-        nearby_test_count=file_metrics.nearby_test_count,
-        coverage_ratio=None,
+    test_gap_input = (
+        TestGapSignalInput(coverage_ratio=file_metrics.coverage_ratio)
+        if file_metrics.coverage_ratio is not None
+        else TestGapSignalInput(
+            direct_test_count=file_metrics.direct_test_count,
+            nearby_test_count=file_metrics.nearby_test_count,
+        )
     )
 
     incident_input = IncidentSignalInput(
@@ -130,6 +134,7 @@ def _build_finding(
         evidence=evidence,
         recommendations=recommendations,
         created_at=created_at,
+        locations=(FindingLocation(path_label),) if "path" in file_node.properties else (),
     )
 
 
@@ -189,7 +194,8 @@ def _build_evidence(
             label="Nearby tests",
             value=(
                 f"{file_metrics.direct_test_count} direct tests, "
-                f"{file_metrics.nearby_test_count} nearby tests"
+                f"{file_metrics.nearby_test_count} nearby tests, "
+                f"measured statement coverage {_percent_or_unknown(file_metrics.coverage_ratio)}"
             ),
             source_node_id=file_node_id,
         ),
@@ -327,7 +333,9 @@ def _finding_reasons(
         reasons.append("ownership is weak")
 
     if signals.test_gap.score >= 0.5:
-        if file_metrics.nearby_test_count == 0:
+        if file_metrics.coverage_ratio is not None:
+            reasons.append("measured statement coverage is low")
+        elif file_metrics.nearby_test_count == 0:
             reasons.append("it has no nearby tests")
         else:
             reasons.append("test coverage is thin")

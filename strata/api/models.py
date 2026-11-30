@@ -117,6 +117,7 @@ class IngestResponse(BaseModel):
     edges_upserted: int
     warnings: list[str] = Field(default_factory=list)
     graph_stats: GraphStatsResponse
+    complete: bool = True
     plan: list[tuple[str, str]] = Field(default_factory=list)
 
 
@@ -134,6 +135,8 @@ class RunDebtAgentResponse(BaseModel):
     agent_name: str
     findings_emitted: int
     findings_store_path: str
+    status: str = "completed"
+    reason: str | None = None
     findings: list[FindingResponse] = Field(default_factory=list)
 
 
@@ -151,4 +154,6 @@ class RunSecurityAgentResponse(BaseModel):
     agent_name: str
     findings_emitted: int
     findings_store_path: str
+    status: str = "completed"
+    reason: str | None = None
     findings: list[FindingResponse] = Field(default_factory=list)

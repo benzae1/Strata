@@ -33,6 +33,7 @@ class _FileDebtMetrics:
     incidents_known: bool
     direct_test_count: int
     nearby_test_count: int
+    coverage_ratio: float | None
     related_incident_ids: tuple[str, ...]
     recent_incident_count: int
     capability_count: int | None
@@ -113,7 +114,7 @@ def _collect_file_metrics(
     ]
     tests = context.tests_by_repository.get(repository_id)
     direct_test_count, nearby_test_count = (
-        tests.count_for(repository_path, module_paths) if tests is not None else (0, 0)
+        tests.count_for(repository_path, module_paths, module_ids) if tests is not None else (0, 0)
     )
 
     service_id = _resolve_repository_service_id(
@@ -176,6 +177,9 @@ def _collect_file_metrics(
         incidents_known=context.incidents_known,
         direct_test_count=direct_test_count,
         nearby_test_count=nearby_test_count,
+        coverage_ratio=(
+            float(value) if (value := file_node.properties.get("coverage_ratio")) else None
+        ),
         related_incident_ids=related_incident_ids,
         recent_incident_count=recent_incident_count,
         capability_count=capability_count,

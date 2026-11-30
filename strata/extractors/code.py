@@ -1,4 +1,4 @@
-"""Extractor for repository file discovery and Python code structure."""
+"""Extract repository files and Python, JavaScript, and TypeScript structure."""
 
 from __future__ import annotations
 
@@ -15,11 +15,15 @@ from strata.core.ids import (
     function_id,
     module_id,
     repo_id,
+    script_symbol_id,
     security_signal_id,
 )
+from strata.core.languages import JS_TS_SUFFIXES, TYPESCRIPT_SUFFIXES
 from strata.diagnostics.models import Diagnostic, DiagnosticSeverity
 from strata.extractors.base import ExtractContext
+from strata.extractors.coverage import read_coverage
 from strata.extractors.files import DEFAULT_IGNORED_DIRECTORIES, list_repository_files
+from strata.extractors.javascript_analysis import analyze_javascript, resolve_local_import
 from strata.extractors.python_analysis import (
     find_security_signals,
     measure_module,
@@ -35,7 +39,7 @@ class CodeStructureExtractor:
     """Scan configured repositories and emit basic code structure events."""
 
     name = "code-structure"
-    version = "2"
+    version = "4"
 
     def __init__(self) -> None:
         self._warnings: tuple[str, ...] = ()
@@ -90,7 +94,25 @@ class CodeStructureExtractor:
                 )
                 continue
 
-            for relative_path in list_repository_files(repo_path):
+            coverage: dict[str, float] = {}
+            if repository.coverage is not None:
+                try:
+                    coverage = read_coverage(repository.coverage, repo_path)
+                except (OSError, ValueError) as exc:
+                    failed_repository_ids.add(repository_ref)
+                    message = f"Cannot read coverage report {repository.coverage}: {exc}"
+                    warnings.append(message)
+                    diagnostics.append(Diagnostic(
+                        code="extractor.code.coverage_unreadable",
+                        severity=DiagnosticSeverity.WARNING,
+                        component=self.name,
+                        message=message,
+                        context={"repository": repository.name},
+                    ))
+
+            repository_files = list_repository_files(repo_path)
+            files = set(repository_files)
+            for relative_path in repository_files:
                 file_path = repo_path / relative_path
                 file_ref = file_id(repository.name, relative_path)
                 events.append(
@@ -108,6 +130,7 @@ class CodeStructureExtractor:
                 try:
                     content = file_path.read_bytes()
                 except OSError as exc:
+                    failed_repository_ids.add(repository_ref)
                     error = exc.strerror or type(exc).__name__
                     message = f"Skipping unreadable file {file_path}: {error}"
                     warnings.append(message)
@@ -127,6 +150,9 @@ class CodeStructureExtractor:
                     )
                     continue
 
+                metrics = _file_metrics(content)
+                if relative_path in coverage:
+                    metrics["coverage_ratio"] = str(coverage[relative_path])
                 events.append(
                     CanonicalEvent(
                         event_type="FileMetricsMeasured",
@@ -135,46 +161,77 @@ class CodeStructureExtractor:
                         observed_at=context.observed_at,
                         attributes={
                             "repository_id": repository_ref,
-                            **_file_metrics(content),
+                            **metrics,
                         },
                     )
                 )
 
-                if file_path.suffix != ".py":
+                suffix = file_path.suffix
+                if suffix != ".py" and suffix not in JS_TS_SUFFIXES:
                     continue
 
-                module_ref = module_id(repository.name, _python_module_path(relative_path))
+                module_path = (
+                    _python_module_path(relative_path) if suffix == ".py" else relative_path
+                )
+                module_ref = module_id(
+                    repository.name, module_path if suffix == ".py" else f"js/{module_path}"
+                )
+                language = (
+                    "Python" if suffix == ".py"
+                    else "TypeScript" if suffix in TYPESCRIPT_SUFFIXES
+                    else "JavaScript"
+                )
+                module_attributes = {
+                    "repository_id": repository_ref,
+                    "file_id": file_ref,
+                    "module_path": module_path,
+                }
+                if suffix != ".py":
+                    module_attributes["language"] = language
                 events.append(
                     CanonicalEvent(
                         event_type="ModuleDiscovered",
                         source_name=self.name,
                         subject_id=module_ref,
                         observed_at=context.observed_at,
-                        attributes={
-                            "repository_id": repository_ref,
-                            "file_id": file_ref,
-                            "module_path": _python_module_path(relative_path),
-                        },
+                        attributes=module_attributes,
                     )
                 )
                 try:
-                    tree = _parse_python(content)
-                    python_events = self._extract_python_events(
-                        repository_name=repository.name,
-                        repository_id=repository_ref,
-                        relative_path=relative_path,
-                        file_ref=file_ref,
-                        module_ref=module_ref,
-                        tree=tree,
-                        observed_at=context.observed_at,
-                    )
+                    if suffix == ".py":
+                        structure_events = self._extract_python_events(
+                            repository_name=repository.name,
+                            repository_id=repository_ref,
+                            relative_path=relative_path,
+                            file_ref=file_ref,
+                            module_ref=module_ref,
+                            tree=_parse_python(content),
+                            observed_at=context.observed_at,
+                        )
+                    else:
+                        structure_events = self._extract_javascript_events(
+                            repository_name=repository.name,
+                            repository_id=repository_ref,
+                            relative_path=relative_path,
+                            file_ref=file_ref,
+                            module_ref=module_ref,
+                            content=content,
+                            repository_files=files,
+                            observed_at=context.observed_at,
+                        )
                 except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
-                    error = exc.msg if isinstance(exc, SyntaxError) else type(exc).__name__
-                    message = f"Skipping unparsable Python file {file_path}: {error}"
+                    failed_repository_ids.add(repository_ref)
+                    error = str(exc) if isinstance(exc, (SyntaxError, UnicodeError)) else (
+                        type(exc).__name__
+                    )
+                    if suffix == ".py" and isinstance(exc, SyntaxError):
+                        error = exc.msg
+                    message = f"Skipping unparsable {language} file {file_path}: {error}"
+                    code_suffix = "python" if suffix == ".py" else "javascript"
                     warnings.append(message)
                     diagnostics.append(
                         Diagnostic(
-                            code="extractor.code.python_parse_failed",
+                            code=f"extractor.code.{code_suffix}_parse_failed",
                             severity=DiagnosticSeverity.WARNING,
                             component=self.name,
                             message=message,
@@ -183,13 +240,11 @@ class CodeStructureExtractor:
                                 "path": relative_path,
                                 "error": error,
                             },
-                            remediation=(
-                                "Fix the Python syntax or declare the file's encoding."
-                            ),
+                            remediation="Fix the syntax or verify the source file's encoding.",
                         )
                     )
                     continue
-                events.extend(python_events)
+                events.extend(structure_events)
 
         self._failed_repository_ids = frozenset(failed_repository_ids)
         self._warnings = tuple(warnings)
@@ -202,6 +257,60 @@ class CodeStructureExtractor:
                 tuple(sorted(event.attributes.items())),
             ),
         )
+
+    def _extract_javascript_events(
+        self,
+        *,
+        repository_name: str,
+        repository_id: str,
+        relative_path: str,
+        file_ref: str,
+        module_ref: str,
+        content: bytes,
+        repository_files: set[str],
+        observed_at: datetime,
+    ) -> list[CanonicalEvent]:
+        structure = analyze_javascript(content, PurePosixPath(relative_path).suffix)
+
+        def event(kind: str, subject: str, **attributes: str) -> CanonicalEvent:
+            return CanonicalEvent(
+                event_type=kind,
+                source_name=self.name,
+                subject_id=subject,
+                observed_at=observed_at,
+                attributes={"repository_id": repository_id, **attributes},
+            )
+
+        events = [event(
+            "FileComplexityMeasured", file_ref,
+            max_cyclomatic=str(structure.max_cyclomatic),
+            total_cyclomatic=str(structure.total_cyclomatic),
+            max_cognitive=str(structure.max_cognitive),
+        )]
+        for specifier, import_kind in structure.imports:
+            target = resolve_local_import(relative_path, specifier, repository_files)
+            resolution = (
+                {"resolved_module_id": module_id(repository_name, f"js/{target}")}
+                if target else {}
+            )
+            events.append(event(
+                "ImportDiscovered", module_ref, imported_module=specifier,
+                import_kind=import_kind, **resolution,
+            ))
+        for symbol in structure.symbols:
+            events.append(event(
+                symbol.event_type,
+                script_symbol_id(
+                    repository_name, relative_path, symbol.qualified_name,
+                    is_class=symbol.event_type == "ClassDiscovered",
+                ),
+                file_id=file_ref,
+                module_id=module_ref,
+                qualified_name=symbol.qualified_name,
+                start_line=str(symbol.start_line),
+                end_line=str(symbol.end_line),
+            ))
+        return events
 
     def _extract_python_events(
         self,

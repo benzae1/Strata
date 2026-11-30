@@ -76,6 +76,10 @@ Run an agent:
 - `false` forces deterministic-only execution.
 - `null` or an omitted value respects `strata.yml`.
 
+Agent responses include a `status` and optional `reason`. A `skipped` or
+`incomplete` run leaves the loaded graph and findings view in place. The
+ingestion response includes `complete` and any warnings.
+
 ## UI Views
 
 | Route | Purpose |

@@ -13,8 +13,8 @@ from strata.core.findings import Finding
 from strata.core.history import FindingHistory, FindingLifecycle, compute_diff
 from strata.persistence.atomic import AtomicFile
 
-_SCHEMA_VERSION = 2
-_READABLE_SCHEMA_VERSIONS = (1, 2)
+_SCHEMA_VERSION = 3
+_READABLE_SCHEMA_VERSIONS = (1, 2, 3)
 
 
 @dataclass(slots=True)
@@ -22,6 +22,7 @@ class _StoreState:
     findings: tuple[Finding, ...]
     agent_runs: tuple[AgentRunRecord, ...]
     history: FindingHistory
+    incomplete_agents: set[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +57,14 @@ class LocalFindingStore:
 
         return self._load().history
 
+    def policy_snapshot(self) -> tuple[tuple[Finding, ...], FindingHistory, tuple[str, ...]]:
+        state = self._load()
+        return state.findings, state.history, tuple(sorted(state.incomplete_agents))
+
+    def mark_incomplete(self, agent_names: tuple[str, ...]) -> None:
+        """Keep previous findings and mark the affected agents' latest scan incomplete."""
+        self._update(lambda state: state.incomplete_agents.update(agent_names))
+
     def get_finding(self, finding_id: str) -> Finding | None:
         """Return one finding by ID."""
 
@@ -80,6 +89,7 @@ class LocalFindingStore:
                 updated_at=datetime.now(UTC),
             )
             state.agent_runs = tuple(runs[key] for key in sorted(runs))
+            state.incomplete_agents.discard(name)
 
         self._update(update)
 
@@ -132,6 +142,7 @@ class LocalFindingStore:
                 "findings": [item.to_dict() for item in state.findings],
                 "agent_runs": [item.to_dict() for item in state.agent_runs],
                 "history": state.history.to_list(),
+                "incomplete_agents": sorted(state.incomplete_agents),
             }
 
         AtomicFile(self._store_path).update_json(apply)
@@ -146,13 +157,17 @@ def _replace_findings(state: _StoreState, findings: tuple[Finding, ...]) -> None
 def _decode(payload: dict[str, Any], path: Path) -> _StoreState:
     if payload and payload.get("schema_version") not in _READABLE_SCHEMA_VERSIONS:
         raise ValueError("Unsupported findings store schema version.")
-    for key in ("findings", "agent_runs", "history"):
+    for key in ("findings", "agent_runs", "history", "incomplete_agents"):
         if not isinstance(payload.get(key, []), list):
             raise ValueError(f"Invalid {key} format in {path}.")
+    incomplete = payload.get("incomplete_agents", [])
+    if any(not isinstance(name, str) for name in incomplete):
+        raise ValueError(f"Invalid incomplete_agents format in {path}.")
     return _StoreState(
         findings=tuple(Finding.from_dict(item) for item in payload.get("findings", [])),
         agent_runs=tuple(
             AgentRunRecord.from_dict(item) for item in payload.get("agent_runs", [])
         ),
         history=FindingHistory.from_list(payload.get("history", [])),
+        incomplete_agents=set(incomplete),
     )

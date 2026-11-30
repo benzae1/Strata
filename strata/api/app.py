@@ -33,6 +33,7 @@ from strata.api.services import (
     serialize_node,
     serialize_stats,
 )
+from strata.application.models import AgentRunResult, RunStatus
 from strata.config import ConfigError
 from strata.diagnostics.readiness import check_readiness
 from strata.ui.routes import create_ui_router
@@ -196,7 +197,7 @@ def create_app(*, service: ApiService | None = None) -> FastAPI:
             else:
                 # Preserve the narrow existing service contract for embedders.
                 summary = api_service.ingest(config_path=Path(request.config_path))
-        except (ConfigError, ValueError, RuntimeError) as exc:
+        except (ConfigError, OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return IngestResponse(
             config_path=str(summary.config_path),
@@ -206,6 +207,7 @@ def create_app(*, service: ApiService | None = None) -> FastAPI:
             edges_upserted=summary.edges_upserted,
             warnings=list(summary.warnings),
             graph_stats=GraphStatsResponse.model_validate(serialize_stats(summary.graph_stats)),
+            complete=summary.complete,
             plan=list(summary.plan.extractor_actions),
         )
 
@@ -215,20 +217,24 @@ def create_app(*, service: ApiService | None = None) -> FastAPI:
         api_service: ApiService = Depends(get_api_service),  # noqa: B008
     ) -> RunDebtAgentResponse:
         try:
-            findings = api_service.run_debt_agent(
+            result = api_service.run_debt_agent(
                 config_path=Path(request.config_path),
                 findings_store_path=Path(request.findings_store_path),
                 use_llm=request.use_llm,
             )
-        except (ConfigError, ValueError, RuntimeError) as exc:
+        except (ConfigError, OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        if not isinstance(result, AgentRunResult):
+            result = AgentRunResult("debt", RunStatus.COMPLETED, result)
         return RunDebtAgentResponse(
             agent_name="debt",
-            findings_emitted=len(findings),
+            findings_emitted=len(result.findings),
             findings_store_path=request.findings_store_path,
+            status=result.status.value,
+            reason=result.reason,
             findings=[
                 FindingResponse.model_validate(serialize_finding(finding))
-                for finding in findings
+                for finding in result.findings
             ],
         )
 
@@ -238,20 +244,24 @@ def create_app(*, service: ApiService | None = None) -> FastAPI:
         api_service: ApiService = Depends(get_api_service),  # noqa: B008
     ) -> RunSecurityAgentResponse:
         try:
-            findings = api_service.run_security_agent(
+            result = api_service.run_security_agent(
                 config_path=Path(request.config_path),
                 findings_store_path=Path(request.findings_store_path),
                 use_llm=request.use_llm,
             )
-        except (ConfigError, ValueError, RuntimeError) as exc:
+        except (ConfigError, OSError, ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        if not isinstance(result, AgentRunResult):
+            result = AgentRunResult("security", RunStatus.COMPLETED, result)
         return RunSecurityAgentResponse(
             agent_name="security",
-            findings_emitted=len(findings),
+            findings_emitted=len(result.findings),
             findings_store_path=request.findings_store_path,
+            status=result.status.value,
+            reason=result.reason,
             findings=[
                 FindingResponse.model_validate(serialize_finding(finding))
-                for finding in findings
+                for finding in result.findings
             ],
         )
 

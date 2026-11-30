@@ -41,14 +41,14 @@ def list_repository_files(repo_path: Path) -> tuple[str, ...]:
     """
 
     paths = _git_paths(repo_path)
-    if not paths:
+    if paths is None:
         paths = _walked_paths(repo_path)
     return tuple(sorted(path for path in paths if _is_scannable(repo_path, path)))
 
 
-def _git_paths(repo_path: Path) -> set[str]:
+def _git_paths(repo_path: Path) -> set[str] | None:
     if shutil.which("git") is None:
-        return set()
+        return None
     result = subprocess.run(
         [
             "git", "-C", str(repo_path), "ls-files", "-z",
@@ -58,7 +58,7 @@ def _git_paths(repo_path: Path) -> set[str]:
         check=False,
     )  # fmt: skip
     if result.returncode != 0:
-        return set()
+        return None
 
     paths: set[str] = set()
     for raw in result.stdout.split(b"\0"):

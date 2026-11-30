@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from strata.core.baseline import Baseline, filter_new_since_baseline
-from strata.core.findings import Finding, Severity
+from strata.core.findings import Finding, FindingLocation, Severity
 from strata.core.history import FindingHistory
 
 
@@ -47,6 +48,19 @@ def _is_suppressed(finding: Finding, history: FindingHistory | None) -> bool:
     return record is not None and record.is_suppressed(severity=finding.severity)
 
 
+def load_baseline(path: Path) -> Baseline:
+    """Read a baseline from an earlier Strata JSON export."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+            raise ValueError("Expected a Strata JSON export with schema version 1.")
+        if not isinstance(payload.get("findings"), list):
+            raise ValueError("Expected a findings list.")
+        return Baseline(tuple(Finding.from_dict(item) for item in payload["findings"]), ())
+    except (OSError, KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ValueError(f"Cannot read baseline {path}: {exc}") from exc
+
+
 def export_json(findings: tuple[Finding, ...], output: Path) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
@@ -64,15 +78,7 @@ def export_json(findings: tuple[Finding, ...], output: Path) -> None:
 
 
 def export_sarif(findings: tuple[Finding, ...], output: Path) -> None:
-    results = [
-        {
-            "ruleId": f"{item.agent_name}/{item.rule_id}" if item.rule_id else item.agent_name,
-            "level": "error" if item.severity in (Severity.HIGH, Severity.CRITICAL) else "warning",
-            "message": {"text": item.title},
-            "partialFingerprints": {"strata/finding": item.finding_id},
-        }
-        for item in sorted(findings, key=lambda item: item.finding_id)
-    ]
+    results = [_sarif_result(item) for item in sorted(findings, key=lambda item: item.finding_id)]
     payload = {
         "version": "2.1.0",
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -80,3 +86,54 @@ def export_sarif(findings: tuple[Finding, ...], output: Path) -> None:
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _sarif_result(finding: Finding) -> dict[str, object]:
+    result: dict[str, object] = {
+        "ruleId": f"{finding.agent_name}/{finding.rule_id}"
+        if finding.rule_id else finding.agent_name,
+        "level": "error" if finding.severity.rank >= Severity.HIGH.rank else "warning",
+        "message": {"text": finding.title},
+        "partialFingerprints": {"strata/finding": finding.finding_id},
+    }
+    locations = finding.locations or _legacy_locations(finding)
+    if locations:
+        result["locations"] = [
+            {"physicalLocation": _physical_location(item)} for item in locations
+        ]
+    return result
+
+
+def _physical_location(location: FindingLocation) -> dict[str, object]:
+    physical: dict[str, object] = {"artifactLocation": {"uri": quote(location.path)}}
+    if location.line is not None:
+        physical["region"] = {"startLine": location.line}
+    return physical
+
+
+def _legacy_locations(finding: Finding) -> tuple[FindingLocation, ...]:
+    locations: list[FindingLocation] = []
+    for evidence in finding.evidence:
+        if evidence.evidence_type != "code-pattern":
+            continue
+        path, _, line = evidence.value.rpartition(":")
+        try:
+            locations.append(FindingLocation(path, int(line)))
+        except ValueError:
+            continue
+    if locations:
+        return tuple(dict.fromkeys(locations))
+
+    debt_suffix = f" is {finding.severity.value}-risk technical debt"
+    if finding.rule_id == "file-debt" and finding.title.endswith(debt_suffix):
+        path = finding.title.removesuffix(debt_suffix)
+    elif finding.rule_id == "review-candidate" and finding.title.startswith(
+        "Security review candidate: "
+    ):
+        path = finding.title.removeprefix("Security review candidate: ")
+    else:
+        return ()
+    try:
+        return (FindingLocation(path),)
+    except ValueError:
+        return ()
